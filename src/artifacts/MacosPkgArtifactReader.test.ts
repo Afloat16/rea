@@ -496,6 +496,59 @@ it.each([
   },
 );
 
+it.each([
+  { name: "stored", wrap: (bytes: Buffer) => bytes },
+  { name: "gzip", wrap: gzipSync },
+])(
+  "keeps only prior members when a $name cpio member name is malformed",
+  async ({ wrap }) => {
+    for (const invalidName of ["postinstallX", "post\0nstall\0"]) {
+      const first = {
+        name: "preinstall",
+        mode: 0o100755,
+        data: Buffer.from("first"),
+      };
+      const archive = buildCpioOdc([
+        first,
+        { name: "postinstall", mode: 0o100755, data: Buffer.from("second") },
+      ]);
+      const nameOffset =
+        2 * CPIO_ODC_HEADER_BYTES +
+        Buffer.byteLength(first.name) +
+        1 +
+        first.data.length;
+      archive.write(invalidName, nameOffset, "utf8");
+      const { reader, coverage, entries } = await entriesOf(
+        buildXar({ files: [{ path: "Scripts", bytes: wrap(archive) }] }),
+        "cpio-member-name.pkg",
+      );
+      try {
+        expect(
+          entries.filter((entry) => entry.path.startsWith("Scripts/")),
+        ).toHaveLength(1);
+        const member = entries.find(
+          (entry) => entry.path === "Scripts/preinstall",
+        );
+        expect(member).toBeDefined();
+        expect(reader.formatMetadata()?.refusals).toEqual([
+          expect.objectContaining({
+            path: "Scripts",
+            code: "cpio-malformed",
+            message: expect.stringContaining(
+              "member name is not exactly NUL-terminated",
+            ),
+          }),
+        ]);
+        expect(coverage).toEqual([
+          expect.objectContaining({ status: "unknown" }),
+        ]);
+      } finally {
+        await reader.close();
+      }
+    }
+  },
+);
+
 it("records a cpio name refusal even when it matches the remaining budget", async () => {
   const payload = buildCpioOdc([]);
   payload.write("000000", 59, "ascii");
