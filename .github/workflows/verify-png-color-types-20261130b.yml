@@ -1,0 +1,40 @@
+name: Verify grayscale and indexed PNG comparison
+on:
+  push:
+    branches:
+      - validation/20261130b-png-color-types
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      TURBO_TELEMETRY_DISABLED: "1"
+      DO_NOT_TRACK: "1"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: f4db866045d71aab1691d29a76c35a59d0e795c9
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: .nvmrc
+      - run: npm install --global npm@11.21.3
+      - run: npm ci
+      - name: Required static checks
+        run: npm run check
+      - name: Required documentation checks
+        run: npm run docs:check
+      - name: Discover the new public-boundary test
+        run: npm run verify:test-discovery
+      - name: PNG domain behavior
+        run: npm run test:local -- src/domain/pngVisualDiff.test.ts
+      - name: Real CLI and MCP comparisons
+        run: npm run test:focused -- tests/boundary/cli/pngColorTypesOracle.test.ts tests/boundary/cli/pngFiltersOracle.test.ts tests/boundary/cli/browserCompareJsonFiles.test.ts tests/boundary/cli/browserComparisonEvidence.test.ts tests/boundary/mcp/browserMcp.test.ts
+      - name: Verify exact source and clean tracked files
+        run: |
+          test "$(git rev-parse HEAD)" = f4db866045d71aab1691d29a76c35a59d0e795c9
+          git diff HEAD^ --check
+          git diff --exit-code
