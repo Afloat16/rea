@@ -227,13 +227,13 @@ const assertPngInputErrorProjections = async (cli: TestCli): Promise<void> => {
   const grayscaleHeader = Buffer.alloc(13);
   grayscaleHeader.writeUInt32BE(1, 0);
   grayscaleHeader.writeUInt32BE(1, 4);
-  grayscaleHeader.set([8, 0, 0, 0, 0], 8);
+  grayscaleHeader.set([16, 0, 0, 0, 0], 8);
   const grayscale = JSON.stringify(
     createWebScreenshotArtifact(
       Buffer.concat([
         Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
         pngChunk("IHDR", grayscaleHeader),
-        pngChunk("IDAT", deflateSync(Buffer.from([0, 30]))),
+        pngChunk("IDAT", deflateSync(Buffer.from([0, 0, 30]))),
         pngChunk("IEND", Buffer.alloc(0)),
       ]),
     ),

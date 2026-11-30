@@ -28,8 +28,13 @@ interface ParsedPng {
   readonly width: number;
   readonly height: number;
   readonly channels: number;
+  readonly colorType: number;
+  readonly bitDepth: number;
+  readonly rowBytes: number;
   readonly compressed: readonly Buffer[];
   readonly transparentColor: readonly number[] | undefined;
+  readonly palette: Buffer | undefined;
+  readonly paletteAlpha: Buffer | undefined;
   readonly expectedRawBytes: bigint;
   readonly unfilteredBytes: bigint;
   readonly rgbaBytes: bigint;
@@ -136,6 +141,8 @@ const parsePng = (
   let sawPalette = false;
   let imageDataEnded = false;
   let paletteEntries = 0;
+  let palette: Buffer | undefined;
+  let paletteAlpha: Buffer | undefined;
   let transparentColor: readonly number[] | undefined;
   let sawTransparency = false;
   let unsupportedReason: string | undefined;
@@ -163,15 +170,16 @@ const parsePng = (
           transparency.u16(2),
           transparency.u16(4),
         ].map((value) => value & sampleMask);
+      } else if (header.colorType === 0 && data.length === 2) {
+        const transparency = new BinaryReader(data, false, "png");
+        transparentColor = [transparency.u16(0) & ((1 << header.bitDepth) - 1)];
       } else if (
-        (header.colorType === 0 && data.length === 2) ||
-        (header.colorType === 3 &&
-          sawPalette &&
-          data.length > 0 &&
-          data.length <= paletteEntries)
+        header.colorType === 3 &&
+        sawPalette &&
+        data.length > 0 &&
+        data.length <= paletteEntries
       ) {
-        unsupportedReason ??=
-          "PNG transparency for this color type is not supported.";
+        paletteAlpha = data;
       } else {
         throw new TypeError("Unsupported PNG transparency");
       }
@@ -191,6 +199,7 @@ const parsePng = (
         throw new TypeError("Invalid PNG palette");
       sawPalette = true;
       paletteEntries = length / 3;
+      if (header.colorType === 3) palette = data;
     } else if (type === "IDAT") {
       if (imageDataEnded) throw new TypeError("Nonconsecutive PNG image data");
       compressed.push(data);
@@ -223,18 +232,24 @@ const parsePng = (
       "PNG encoding is not supported for pixel comparison.",
     );
   const pixels = BigInt(header.width) * BigInt(header.height);
-  const expectedRawBytes =
-    (BigInt(header.width) * BigInt(header.channels) + 1n) *
-    BigInt(header.height);
+  const rowBytes =
+    (BigInt(header.width) * BigInt(header.channels * header.bitDepth) + 7n) /
+    8n;
+  const expectedRawBytes = (rowBytes + 1n) * BigInt(header.height);
   return {
     bytes,
     width: header.width,
     height: header.height,
     channels: header.channels,
+    colorType: header.colorType,
+    bitDepth: header.bitDepth,
+    rowBytes: Number(rowBytes),
     compressed,
     transparentColor,
+    palette,
+    paletteAlpha,
     expectedRawBytes,
-    unfilteredBytes: pixels * BigInt(header.channels),
+    unfilteredBytes: rowBytes * BigInt(header.height),
     rgbaBytes: pixels * 4n,
   };
 };
@@ -247,9 +262,8 @@ const decodePng = (plan: ParsedPng): DecodedPng => {
     width: plan.width,
     height: plan.height,
     rgba: expandRgba(
-      unfilter(raw, plan.width, plan.height, plan.channels),
-      plan.channels,
-      plan.transparentColor,
+      unfilter(raw, plan.rowBytes, plan.height, plan.channels),
+      plan,
     ),
   };
 };
@@ -266,7 +280,7 @@ const admitEncodedInputPair = (
 const admitPngPair = (before: ParsedPng, after: ParsedPng): void => {
   // Input buffers remain live for both plans. For each decode, count the
   // concatenated IDAT, rounded zlib output chunks, any concatenated output and
-  // unfiltered rows, plus RGB-to-RGBA output. The first completed RGBA image
+  // unfiltered rows, plus expanded RGBA output. The first completed RGBA image
   // remains live while the second is decoded.
   const inputBytes = BigInt(before.bytes.byteLength + after.bytes.byteLength);
   const estimate = (current: ParsedPng, retained: ParsedPng | undefined) => {
@@ -274,7 +288,7 @@ const admitPngPair = (before: ParsedPng, after: ParsedPng): void => {
       (total, chunk) => total + BigInt(chunk.byteLength),
       0n,
     );
-    const rgbaExpansion = current.channels === 3 ? current.rgbaBytes : 0n;
+    const rgbaExpansion = current.channels === 4 ? 0n : current.rgbaBytes;
     return (
       inputBytes +
       (retained?.rgbaBytes ?? 0n) +
@@ -376,21 +390,18 @@ const parseHeader = (data: Buffer) => {
     colorType,
     bitDepth,
     interlace: interlaceMethod,
-    channels: colorType === 6 ? 4 : 3,
-    supported:
-      bitDepth === 8 &&
-      (colorType === 2 || colorType === 6) &&
-      interlaceMethod === 0,
+    channels:
+      colorType === 6 ? 4 : colorType === 2 ? 3 : colorType === 4 ? 2 : 1,
+    supported: bitDepth <= 8 && interlaceMethod === 0,
   };
 };
 
 const unfilter = (
   raw: Buffer,
-  width: number,
+  rowBytes: number,
   height: number,
   channels: number,
 ): Buffer => {
-  const rowBytes = width * channels;
   const decoded = Buffer.alloc(rowBytes * height);
   for (let row = 0; row < height; row += 1) {
     const rawOffset = row * (rowBytes + 1);
@@ -422,28 +433,69 @@ const unfilter = (
   return decoded;
 };
 
-const expandRgba = (
-  decoded: Buffer,
-  channels: number,
-  transparentColor: readonly number[] | undefined,
-): Buffer => {
+const expandRgba = (decoded: Buffer, plan: ParsedPng): Buffer => {
+  const {
+    channels,
+    width,
+    height,
+    colorType,
+    bitDepth,
+    rowBytes,
+    transparentColor,
+    palette,
+    paletteAlpha,
+  } = plan;
   if (channels === 4) return decoded;
-  const rgba = Buffer.alloc((decoded.length / channels) * 4);
-  for (
-    let source = 0, target = 0;
-    source < decoded.length;
-    source += 3, target += 4
-  ) {
-    rgba[target] = decoded[source] ?? 0;
-    rgba[target + 1] = decoded[source + 1] ?? 0;
-    rgba[target + 2] = decoded[source + 2] ?? 0;
-    rgba[target + 3] =
-      transparentColor !== undefined &&
-      transparentColor.every(
-        (value, channel) => decoded[source + channel] === value,
-      )
-        ? 0
-        : 255;
+  const rgba = Buffer.alloc(width * height * 4);
+  if (colorType === 2) {
+    for (
+      let source = 0, target = 0;
+      source < decoded.length;
+      source += 3, target += 4
+    ) {
+      rgba[target] = decoded[source]!;
+      rgba[target + 1] = decoded[source + 1]!;
+      rgba[target + 2] = decoded[source + 2]!;
+      rgba[target + 3] =
+        transparentColor?.every(
+          (value, channel) => decoded[source + channel] === value,
+        ) === true
+          ? 0
+          : 255;
+    }
+    return rgba;
+  }
+  const sampleMask = (1 << bitDepth) - 1;
+  for (let row = 0; row < height; row += 1) {
+    for (let column = 0; column < width; column += 1) {
+      const source =
+        row * rowBytes + Math.floor((column * channels * bitDepth) / 8);
+      const target = (row * width + column) * 4;
+      // Sub-byte samples restart at each row; unused low tail bits are not pixels.
+      const sample =
+        (decoded[source]! >> (8 - bitDepth - ((column * bitDepth) % 8))) &
+        sampleMask;
+      if (colorType === 3) {
+        const index = sample * 3;
+        if (palette === undefined || index >= palette.length)
+          throw new TypeError("Invalid PNG palette index");
+        rgba[target] = palette[index]!;
+        rgba[target + 1] = palette[index + 1]!;
+        rgba[target + 2] = palette[index + 2]!;
+        rgba[target + 3] = paletteAlpha?.[sample] ?? 255;
+      } else {
+        const gray = (sample * 255) / sampleMask;
+        rgba[target] = gray;
+        rgba[target + 1] = gray;
+        rgba[target + 2] = gray;
+        rgba[target + 3] =
+          channels === 2
+            ? decoded[source + 1]!
+            : transparentColor?.[0] === sample
+              ? 0
+              : 255;
+      }
+    }
   }
   return rgba;
 };
@@ -490,6 +542,6 @@ const dimensions = ({ width, height }: DecodedPng) => ({ width, height });
 
 const limitations = (): string[] => [
   "Pixel comparison does not perform OCR, semantic layout analysis, or perceptual color correction.",
-  "Only non-interlaced 8-bit RGB and RGBA PNG screenshots are accepted.",
-  "PNG tRNS transparency is accepted only as a six-byte RGB color key; tRNS on RGBA or with another length is rejected.",
+  "Non-interlaced PNG screenshots accept 1-, 2-, 4-, and 8-bit grayscale and indexed color, plus 8-bit grayscale-alpha, RGB, and RGBA. 16-bit and interlaced encodings remain unsupported.",
+  "PNG tRNS transparency uses a grayscale or RGB color key, or palette alpha values. It is rejected on images that already have an alpha channel or with an invalid length.",
 ];

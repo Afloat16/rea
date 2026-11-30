@@ -140,7 +140,15 @@ Browser pages must have a supported HTTP(S) URL, match any requested exact-origi
 filter, and have a validated CDP transport. Otherwise allowed pages without a
 validated transport are excluded and reported in the result limitations.
 
-## Screenshot comparison memory budget
+## Screenshot comparison formats and memory budget
+
+Pixel comparison accepts non-interlaced 1-, 2-, 4-, and 8-bit grayscale and
+indexed-color PNGs, and 8-bit grayscale with alpha, RGB, and RGBA PNGs. A
+grayscale sample expands to equal red, green, and blue values; indexed samples
+use the image's palette. Grayscale/RGB color-key transparency, palette alpha
+values, and full alpha channels are retained in the RGBA comparison. A valid
+palette index without an explicit alpha entry is opaque. Invalid palette
+indices are malformed input. Interlaced and 16-bit encodings remain unsupported.
 
 `compare_web_screenshots` admits both PNGs against a 256 MiB estimated
 working-memory budget before inflating either image. This is a processing
@@ -156,7 +164,7 @@ buffers, the current image's concatenated IDAT buffer, Node zlib's default
 16 KiB output chunk backing rounded up for retained chunks, the concatenated
 inflate result while its output chunks are retained, one possible extra output
 chunk before zlib checks `maxOutputLength`, unfiltered scanline storage,
-RGB-to-RGBA expansion, and the first retained RGBA image while the second is
+grayscale/indexed/RGB-to-RGBA expansion, and the first retained RGBA image while the second is
 decoded. RGBA output aliases its unfiltered buffer and is counted once.
 Admission uses checked integer arithmetic before image-sized allocation.
 Caller-owned JSON/base64 strings, input parsing and validation, transport
