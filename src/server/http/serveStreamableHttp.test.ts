@@ -26,7 +26,10 @@ import {
   type StreamableHttpServer,
 } from "./serveStreamableHttp.js";
 import { StreamableHttpListenError } from "./streamableHttpListenError.js";
-import { mcpAllowedHostsTextSchema } from "../../config/mcpHttpEndpoint.js";
+import {
+  mcpAllowedHostsTextSchema,
+  parseMcpHttpEndpoint,
+} from "../../config/mcpHttpEndpoint.js";
 import { classifyCliEntrypoint } from "../../cliBuiltinArguments.js";
 import { validateMcpHttpCommand } from "../../main/mcpHttpArguments.js";
 import { RequestTrackingMcpServer } from "../RequestTrackingMcpServer.js";
@@ -457,6 +460,71 @@ it("refuses foreign Host headers on a loopback bind and frees the port on close"
     code: "ECONNREFUSED",
   });
 });
+
+it.each(["flags", "environment"] as const)(
+  "serves declared hosts on a loopback bind from %s while preserving default and refusal gates",
+  async (source) => {
+    const names = "REA.LOCAL,bücher.example,127.0.0.1";
+    const entry = classifyCliEntrypoint(
+      [
+        "mcp",
+        "--http",
+        ...(source === "flags" ? ["--allowed-hosts", names] : []),
+      ],
+      {},
+    );
+    if (entry.kind !== "mcp-http") throw new Error("Expected an HTTP entry");
+    const parsed = validateMcpHttpCommand(entry.command);
+    if (!parsed.ok) throw new Error("Expected valid HTTP options");
+    const endpoint = parseMcpHttpEndpoint(
+      source === "environment" ? { MCP_ALLOWED_HOSTS: names } : {},
+      parsed,
+    );
+    if (!endpoint.ok) throw endpoint.error;
+    const { served } = await start({
+      ...endpoint.value,
+      routes: [
+        {
+          method: "GET",
+          path: "/probe",
+          handle: () => Response.json({ allowed: true }),
+        },
+      ],
+    });
+    const url = new URL(served.url);
+    expect(url.hostname).toBe("127.0.0.1");
+    url.pathname = "/probe";
+    const statuses = [];
+    for (const host of [
+      "rea.local",
+      "xn--bcher-kva.example",
+      "127.0.0.1",
+      "localhost",
+      "[::1]",
+    ]) {
+      const response = await rawHttpRequest(url, {
+        headers: {
+          host: `${host}:${url.port}`,
+          origin: `http://${host}:${url.port}`,
+        },
+      });
+      statuses.push(response.status);
+    }
+    statuses.push(
+      (
+        await rawHttpRequest(url, {
+          headers: { host: "undeclared.example" },
+        })
+      ).status,
+      (
+        await rawHttpRequest(url, {
+          headers: { host: "rea.local", origin: "http://undeclared.example" },
+        })
+      ).status,
+    );
+    expect(statuses).toEqual([200, 200, 200, 200, 200, 403, 403]);
+  },
+);
 
 it("refuses a non-loopback bind without an operator host allowlist as a typed listen error and frees the port", async () => {
   const port = await listenEphemeral();

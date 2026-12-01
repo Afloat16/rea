@@ -1478,6 +1478,8 @@ rea mcp --http --port 8765
 then to `127.0.0.1` and an ephemeral port. A bind outside loopback requires
 `MCP_ALLOWED_HOSTS` or `--allowed-hosts`, a comma-separated list of client host
 names or IP addresses without URLs or ports.
+On a loopback bind, declared names are added to the existing loopback allowlist;
+the local names remain accepted and the announced loopback URL stays usable.
 
 Repeat `--allowed-hosts` to append names, or put multiple names in one
 comma-separated value. All occurrences are validated together and deduplicated

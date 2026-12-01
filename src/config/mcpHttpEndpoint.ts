@@ -37,7 +37,7 @@ export const MCP_ALLOWED_HOSTS_CONSTRAINT =
 export const MCP_ALLOWED_HOSTS_FLAG_CONSTRAINT =
   "must list at least one host name or IP address, separated by commas, without URL components or ports.";
 
-/** Comma-separated operator-declared Host/Origin names for a non-loopback bind. */
+/** Comma-separated operator-declared Host/Origin names a listener may serve. */
 export const mcpAllowedHostsTextSchema = z
   .string()
   .transform((text, context) => {

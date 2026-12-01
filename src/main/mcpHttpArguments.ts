@@ -31,7 +31,7 @@ const MCP_HTTP_OPTIONS = z.object({
     .array(z.string())
     .optional()
     .describe(
-      "Host/Origin names a non-loopback bind may serve; repeat or separate names with commas; default MCP_ALLOWED_HOSTS, else the bind is refused",
+      "Host/Origin names to serve, added to loopback defaults; repeat or separate names with commas; default MCP_ALLOWED_HOSTS; required for non-loopback binds",
     ),
   help: z.boolean().optional().describe("Show help"),
 });

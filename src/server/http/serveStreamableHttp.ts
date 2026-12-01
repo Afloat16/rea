@@ -621,7 +621,9 @@ export const serveStreamableHttp = async (
     const endpoint = new URL(endpointUrl(bound));
     const loopbackHosts = hostHeaderAllowlist(host, bound.address);
     if (loopbackHosts !== undefined) {
-      allowedHosts = loopbackHosts;
+      allowedHosts = [
+        ...new Set([...loopbackHosts, ...(options.allowedHosts ?? [])]),
+      ];
     } else {
       // Configuration supplies canonical names; the listener does not reinterpret them.
       if (
