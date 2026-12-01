@@ -209,6 +209,39 @@ it("refuses a Rizin start made after closeAll began as owner-closed, keeping a c
   });
 });
 
+it("cancels a Rizin close while its manager is shutting down and after it closes", async () => {
+  const manager = new RizinDebugSessionManager(
+    {},
+    {
+      platform: "linux",
+      spawnProcess: () => {
+        throw new Error("closing an unknown session must not spawn Rizin");
+      },
+    },
+  );
+  managers.push(manager);
+  const sessionId = "00000000-0000-4000-8000-000000000001";
+
+  // An open manager still diagnoses an unknown ID as an input error.
+  await expect(manager.close(sessionId)).resolves.toMatchObject({
+    ok: false,
+    error: { _tag: "AnalysisInputError" },
+  });
+  const closing = manager.closeAll();
+  const closeDuringShutdown = manager.close(sessionId);
+  await closing;
+  const closeAfterShutdown = manager.close(sessionId);
+  for (const closingSession of [closeDuringShutdown, closeAfterShutdown])
+    await expect(closingSession).resolves.toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisCancelledError",
+        operation: "close_rizin_debug_session",
+        cause: OwnerCancellation.ownerClosed,
+      },
+    });
+});
+
 it("keeps persistent Rizin sessions unavailable on Windows", async () => {
   const rizin = await createRizinTestManager(
     { REA_RIZIN_COMMAND: "/missing/rizin" },

@@ -6,6 +6,7 @@ import { expect, it } from "vitest";
 import { closeVerifierResources } from "../../../scripts/lib/verifier-cleanup.mjs";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { silentLogger } from "../../../src/logger.js";
+import { RizinDebugSessionManager } from "../../../src/rizin/RizinDebugSessionManager.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { validateDebuggerStatusResponse } from "../../support/reverseDebuggerMcpTestHelpers.js";
@@ -19,6 +20,51 @@ import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js
 const test = it.skipIf(process.platform === "win32");
 
 const LIMIT_REASON = "Rizin command output exceeded the 8 byte command limit.";
+
+it("reports owner shutdown as cancellation when closing a Rizin session through MCP", async () => {
+  const manager = new RizinDebugSessionManager(
+    {},
+    {
+      platform: "linux",
+      spawnProcess: () => {
+        throw new Error("close admission must not spawn Rizin");
+      },
+    },
+  );
+  const server = rizinDebugMcpServer("rizin-close-shutdown", manager);
+  const client = new Client(
+    { name: "rizin-close-shutdown", version: "1" },
+    { jsonSchemaValidator: createMcpSchemaValidation() },
+  );
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  const closeSession = () =>
+    client.callTool({
+      name: "close_rizin_debug_session",
+      arguments: { session_id: "00000000-0000-4000-8000-000000000001" },
+    }) as Promise<CallToolResult>;
+  try {
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    expect(parseMcpToolError(await closeSession()).error).toMatchObject({
+      code: "invalid_request",
+      message: "No Rizin debug session has this session_id in this REA server.",
+    });
+
+    await manager.closeAll();
+    expect(parseMcpToolError(await closeSession()).error).toMatchObject({
+      code: "cancelled",
+      category: "cancelled",
+      details: { operation: "close_rizin_debug_session", cleanup: "complete" },
+    });
+  } finally {
+    await closeVerifierResources([
+      () => client.close(),
+      () => server.close(),
+      () => manager.closeAll(),
+    ]);
+  }
+});
 
 // The injected stream simulates Rizin's NUL-framed protocol; it is not Rizin.
 test.each([
