@@ -1,14 +1,21 @@
 import { nugetNupkgSchema } from "../../../src/domain/nuget/nupkg.js";
-import { writeFile } from "node:fs/promises";
+import { unlink, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { ZipReader } from "@zip.js/zip.js";
 import { expect, vi } from "vitest";
 import { NUGET_NUPKG_TOOL_CONTRACTS } from "../../../src/contracts/nuget/nupkgToolContracts.js";
+import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { nugetNupkgSummaryViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import { contractNamed } from "../../../src/cli/contractCliDescription.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import { nugetNupkgFixture } from "../../../src/nuget/NugetNupkg.fixture.js";
+import {
+  nugetNupkgFixture,
+  nugetNupkgMissingNuspecFixture,
+  nugetNupkgMalformedNuspecFixture,
+} from "../../../src/nuget/NugetNupkg.fixture.js";
 import { ZIP_ZSTANDARD_WINDOW_CEILING } from "../../../src/resources/ZipArtifactReader.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { mcpTest, type TestMcp } from "../../support/mcp/mcpFixture.js";
@@ -29,6 +36,85 @@ const connect = async (mcp: TestMcp) => {
   const client = await mcp.connect(createServer({ kind: "session", session }));
   return { client, session };
 };
+
+mcpTest.for([
+  { name: "missing", fixture: nugetNupkgMissingNuspecFixture },
+  { name: "malformed", fixture: nugetNupkgMalformedNuspecFixture },
+  {
+    name: "unsupported document type",
+    fixture: () =>
+      nugetNupkgFixture({
+        nuspec:
+          "<!DOCTYPE package><package><metadata><id>Unexamined</id></metadata></package>",
+      }),
+  },
+])(
+  "retains partial metadata coverage for a $name manifest through MCP and summaries",
+  async ({ fixture }, { mcp }) => {
+    const { client, session } = await connect(mcp);
+    try {
+      const root = await createTestTempDirectory(
+        "rea-nupkg-metadata-coverage-",
+      );
+      const path = join(root, "Unknown.Package.nupkg");
+      const bytes = await fixture();
+      await writeFile(path, bytes);
+      const response = await client.callTool({
+        name: "inspect_nuget_nupkg",
+        arguments: { path },
+      });
+      expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+      const evidence = completeNupkgEvidenceSchema.parse(
+        response.structuredContent,
+      );
+      expect(evidence.normalized_result).toMatchObject({
+        identity: null,
+        artifact: {
+          path,
+          bytes: bytes.length,
+          sha256: createHash("sha256").update(bytes).digest("hex"),
+        },
+        coverage: { status: "partial" },
+      });
+      expect(evidence.normalized_result.contents).toContainEqual(
+        expect.objectContaining({ path: "lib/net8.0/Demo.dll" }),
+      );
+
+      await unlink(path);
+      const responseView = await client.callTool({
+        name: "inspect_analysis_view",
+        arguments: {
+          source: {
+            kind: "retained-evidence",
+            evidence_id: evidence.evidence_id,
+          },
+          view: { kind: "summary" },
+        },
+      });
+      expect(
+        responseView.isError,
+        JSON.stringify(responseView.content),
+      ).not.toBe(true);
+      const view = nugetNupkgSummaryViewResultSchema.parse(
+        toolContract("inspect_analysis_view").outputSchema.parse(
+          responseView.structuredContent,
+        ).normalized_result,
+      );
+      expect(view).toMatchObject({
+        parent_evidence_id: evidence.evidence_id,
+        summary: {
+          identity: null,
+          coverage: {
+            status: "partial",
+            entries: evidence.normalized_result.contents.length,
+          },
+        },
+      });
+    } finally {
+      await session.close();
+    }
+  },
+);
 
 mcpTest(
   "advertises inspect_nuget_nupkg and reads package identity",

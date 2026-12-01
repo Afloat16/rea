@@ -252,6 +252,7 @@ it("inventories a package with no .nuspec and leaves identity unknown", async ()
   );
   expect(report.identity).toBeNull();
   expect(report.nuspec).toBeNull();
+  expect(report.coverage.status).toBe("partial");
   expect(report.contents.some((entry) => entry.role === "lib")).toBe(true);
   expect(report.limitations).toContain(NUPKG_LIMITATIONS.noNuspec);
 });
@@ -263,6 +264,7 @@ it("inventories a package with an ambiguous pair of root .nuspec members", async
   );
   expect(report.identity).toBeNull();
   expect(report.nuspec).toBeNull();
+  expect(report.coverage.status).toBe("partial");
   expect(
     report.contents.filter((entry) => entry.role === "nuspec"),
   ).toHaveLength(2);
@@ -275,8 +277,52 @@ it("inventories a package whose .nuspec is not well-formed XML", async () => {
     await parseNugetNupkg(bufferByteSource(bytes), artifactOf(bytes), defaults),
   );
   expect(report.identity).toBeNull();
+  expect(report.coverage.status).toBe("partial");
   expect(report.nuspec?.path).toBe("Demo.Package.nuspec");
   expect(report.limitations).toContain(NUPKG_LIMITATIONS.malformedNuspec);
+});
+
+it.each([
+  [
+    "unsupported document type",
+    Buffer.from(
+      "<!DOCTYPE package><package><metadata><id>Unexamined</id></metadata></package>",
+    ),
+  ],
+  ["missing metadata", Buffer.from("<package />")],
+  ["wrong root", Buffer.from("<not-package><metadata /></not-package>")],
+  ["invalid UTF-8", Buffer.from([0xc3, 0x28])],
+])("keeps metadata coverage partial for %s", async (_name, nuspecBytes) => {
+  const bytes = await nugetNupkgFixture({ nuspecBytes });
+  const report = nugetNupkgSchema.parse(
+    await parseNugetNupkg(bufferByteSource(bytes), artifactOf(bytes), defaults),
+  );
+  expect(report.identity).toBeNull();
+  expect(report.coverage).toEqual({
+    status: "partial",
+    entries: 5,
+    examined_nuspec_bytes: nuspecBytes.length,
+  });
+  expect(report.artifact).toEqual(artifactOf(bytes));
+  expect(report.contents.map(({ path }) => path)).toContain(
+    "lib/net8.0/Demo.dll",
+  );
+});
+
+it("keeps successfully decoded empty metadata complete", async () => {
+  const bytes = await nugetNupkgFixture({
+    nuspec: "<package><metadata /></package>",
+  });
+  const report = nugetNupkgSchema.parse(
+    await parseNugetNupkg(bufferByteSource(bytes), artifactOf(bytes), defaults),
+  );
+  expect(report.identity).toEqual({
+    id: null,
+    version: null,
+    authors: null,
+    description: null,
+  });
+  expect(report.coverage.status).toBe("complete");
 });
 
 it.each([
@@ -915,7 +961,7 @@ it.each(["/FIRST.nuspec", "/First.nuspec", "/first.nuspec"])(
     expect(report.identity).toBeNull();
     expect(report.nuspec).toBeNull();
     expect(report.coverage).toMatchObject({
-      status: "complete",
+      status: "partial",
       examined_nuspec_bytes: 0,
     });
     expect(report.contents.map((entry) => entry.name)).toEqual(
@@ -984,6 +1030,7 @@ it("reports an encrypted manifest above the metadata budget without decoding it"
     source: "root-nuspec",
   });
   expect(report.coverage.examined_nuspec_bytes).toBe(0);
+  expect(report.coverage.status).toBe("partial");
   expect(report.contents[0]?.encrypted).toBe(true);
 });
 
@@ -1006,30 +1053,41 @@ it("follows no relationships when two members normalize to _rels/.rels", async (
   );
 });
 
-it("reports unknown coverage when the central directory leaves bytes unaccounted", async () => {
-  const packed = Buffer.from(await nugetNupkgFixture());
-  // Splice opaque bytes in front of the central directory and move the
-  // end-of-central-directory offset past them, as an omitted local entry would.
-  const eocd = packed.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
-  const directory = packed.readUInt32LE(eocd + 16);
-  const hidden = Buffer.alloc(64, 0x41);
-  const bytes = Buffer.concat([
-    packed.subarray(0, directory),
-    hidden,
-    packed.subarray(directory),
-  ]);
-  bytes.writeUInt32LE(directory + hidden.length, eocd + hidden.length + 16);
-  const report = nugetNupkgSchema.parse(
-    await parseNugetNupkg(bufferByteSource(bytes), artifactOf(bytes), defaults),
-  );
-  expect(report.coverage.status).toBe("unknown");
-  expect(report.identity?.id).toBe("Demo.Package");
-  expect(
-    report.limitations.some((line) =>
-      line.includes("does not account for 64 byte"),
-    ),
-  ).toBe(true);
-});
+it.each([
+  ["decoded", nugetNupkgFixture, "Demo.Package"],
+  ["missing", nugetNupkgMissingNuspecFixture, null],
+  ["malformed", nugetNupkgMalformedNuspecFixture, null],
+] as const)(
+  "keeps ZIP coverage unknown with %s metadata when member bytes are unaccounted",
+  async (_name, fixture, id) => {
+    const packed = Buffer.from(await fixture());
+    // Splice opaque bytes in front of the central directory and move the
+    // end-of-central-directory offset past them, as an omitted local entry would.
+    const eocd = packed.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+    const directory = packed.readUInt32LE(eocd + 16);
+    const hidden = Buffer.alloc(64, 0x41);
+    const bytes = Buffer.concat([
+      packed.subarray(0, directory),
+      hidden,
+      packed.subarray(directory),
+    ]);
+    bytes.writeUInt32LE(directory + hidden.length, eocd + hidden.length + 16);
+    const report = nugetNupkgSchema.parse(
+      await parseNugetNupkg(
+        bufferByteSource(bytes),
+        artifactOf(bytes),
+        defaults,
+      ),
+    );
+    expect(report.coverage.status).toBe("unknown");
+    expect(report.identity?.id ?? null).toBe(id);
+    expect(
+      report.limitations.some((line) =>
+        line.includes("does not account for 64 byte"),
+      ),
+    ).toBe(true);
+  },
+);
 
 it("follows multiple relationship spellings of a single physical manifest", async () => {
   const bytes = await nugetNupkgFixture({

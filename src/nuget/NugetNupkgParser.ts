@@ -1,4 +1,5 @@
 import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
+import { joinCoverageStatus } from "../domain/coverage.js";
 import { decodeLimit, malformedInput } from "../domain/parseFailure.js";
 import { Reader, ZipReader, type Entry, type FileEntry } from "@zip.js/zip.js";
 import type { Element, Node } from "@xmldom/xmldom";
@@ -610,7 +611,7 @@ export const parseNugetNupkg = async (
         contents,
         nuspec: null,
         coverage: {
-          status: listing.status,
+          status: joinCoverageStatus([listing.status, "partial"]),
           entries: contents.length,
           examined_nuspec_bytes: 0,
         },
@@ -638,7 +639,7 @@ export const parseNugetNupkg = async (
           source: selected.source,
         },
         coverage: {
-          status: listing.status,
+          status: joinCoverageStatus([listing.status, "partial"]),
           entries: contents.length,
           examined_nuspec_bytes: 0,
         },
@@ -675,7 +676,7 @@ export const parseNugetNupkg = async (
           source: selected.source,
         },
         coverage: {
-          status: listing.status,
+          status: joinCoverageStatus([listing.status, "partial"]),
           entries: contents.length,
           examined_nuspec_bytes: nuspecBytes.length,
         },
@@ -707,7 +708,10 @@ export const parseNugetNupkg = async (
         source: selected.source,
       },
       coverage: {
-        status: listing.status,
+        status: joinCoverageStatus([
+          listing.status,
+          decoded.identity === null ? "partial" : "complete",
+        ]),
         entries: contents.length,
         examined_nuspec_bytes: nuspecBytes.length,
       },

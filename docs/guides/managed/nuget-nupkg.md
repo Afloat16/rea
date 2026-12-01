@@ -86,6 +86,14 @@ still succeeds with a limitation. OPC part names match without regard to ASCII
 case. Multiple equivalent ZIP member names leave the manifest ambiguous, even
 when the target exactly spells one member name.
 
+`coverage.status` combines the ZIP listing and the selected manifest metadata.
+A missing, ambiguous, encrypted, malformed, or unsupported manifest leaves a
+known metadata gap and reports `partial`; the observed member inventory and
+artifact digest are retained. If the ZIP central directory leaves member bytes
+unaccounted for, coverage remains `unknown` even beside that metadata gap.
+Successfully decoded metadata can have absent fields without losing complete
+coverage. Retained summaries preserve the source report's coverage.
+
 The `.nuspec` is chosen from a unique OPC relationship with Type
 `http://schemas.microsoft.com/packaging/2010/07/manifest` when that target
 exists in the ZIP. `TargetMode` must be omitted or exactly `Internal` for
