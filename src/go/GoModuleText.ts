@@ -22,7 +22,21 @@ const quoted = (input: string): { value: string; end: number } | null => {
       : { value: input.slice(1, end).replace(/\r/g, ""), end: end + 1 };
   }
   if (!input.startsWith('"')) return null;
-  const output = Buffer.alloc(input.length * 3);
+  let end = input.indexOf('"', 1);
+  while (end >= 0) {
+    let backslashes = 0;
+    for (let index = end - 1; input[index] === "\\"; index -= 1)
+      backslashes += 1;
+    if (backslashes % 2 === 0) break;
+    end = input.indexOf('"', end + 1);
+  }
+  if (end < 0) return null;
+  const content = input.slice(1, end);
+  if (!content.includes("\\"))
+    return content.includes("\n") ? null : { value: content, end: end + 1 };
+  // The line is already strict UTF-8. Escapes can only reduce its encoded
+  // byte count; a quoted key must not reserve space for the following value.
+  const output = Buffer.alloc(Buffer.byteLength(content, "utf8"));
   let length = 0;
   for (let index = 1; index < input.length;) {
     const character = input[index];

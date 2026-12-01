@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { parseGoModuleBytes } from "../../../src/go/GoModuleText.js";
 
 it("preserves module identity and ordered settings with Go quoting", () => {
@@ -105,6 +105,56 @@ it("retains byte-valued producer settings and parses surrounding UTF-8 records",
 });
 
 const replacement = { path: "local", version: "", sum: "" };
+
+it("bounds quoted-setting buffers by the encoded fields rather than the remaining line", () => {
+  const literal = "literal路𐐷".repeat(1024);
+  const source = Buffer.from(
+    `build\t"key\\u003dquoted"="${literal}\\xC3\\xA9"\n`,
+  );
+  const allocate = vi.spyOn(Buffer, "alloc");
+  try {
+    expect(parseGoModuleBytes(source)).toMatchObject({
+      settings: [{ key: "key=quoted", value: `${literal}é` }],
+      complete: true,
+    });
+    const reserved = allocate.mock.calls.reduce(
+      (total, [size]) => total + size,
+      0,
+    );
+    expect(reserved).toBeLessThanOrEqual(source.length);
+  } finally {
+    allocate.mockRestore();
+  }
+});
+
+it.each([
+  ['"plain 路𐐷"', "plain 路𐐷"],
+  ['""', ""],
+  ['"before\\\"after"', 'before"after'],
+  ['"trailing\\\\"', "trailing\\"],
+  ['"\\\\\\\"end"', '\\"end'],
+])("preserves quote boundaries while decoding %s", (encoded, expected) => {
+  expect(
+    parseGoModuleBytes(Buffer.from(`build\tkey=${encoded}\n`)),
+  ).toMatchObject({
+    settings: [{ key: "key", value: expected }],
+    complete: true,
+  });
+});
+
+it.each(['"unterminated', '"escaped\\\"', '"\\xff"', '"\\uD800"'])(
+  "retains malformed quoted setting %s",
+  (encoded) => {
+    const line = `build\tkey=${encoded}`;
+    expect(
+      parseGoModuleBytes(Buffer.from(`${line}\nbuild\tGOOS=linux\n`)),
+    ).toMatchObject({
+      settings: [{ key: "GOOS", value: "linux" }],
+      unparsed_lines: [line],
+      complete: false,
+    });
+  },
+);
 
 it.each([
   { prefix: "mod\t", keepsOwner: false },
