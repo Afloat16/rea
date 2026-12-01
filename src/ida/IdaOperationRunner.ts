@@ -666,7 +666,11 @@ export class IdaOperationRunner {
     if (operation === "xrefs") {
       const inspectedAddress = idaAddressSchema.parse(parameters.address);
       this.locations.push({ kind: "address", address: inspectedAddress });
-      return (await this.xrefs(inspectedAddress)).map(({ address }) => address);
+      return [
+        ...new Set(
+          (await this.xrefs(inspectedAddress)).map(({ address }) => address),
+        ),
+      ];
     }
     const fn = await this.resolve(
       z.string().min(1).parse(parameters.procedure),
