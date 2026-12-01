@@ -1,6 +1,7 @@
 import { unknownTarget, sameTargetIdentity } from "./targetIdentity.js";
 import type { Evidence } from "./evidence.js";
 import { createAnalysisProfile } from "./analysisProfile.js";
+import { CDP_BROWSER_PROVIDER_IDENTITY } from "./browserEvidenceProvider.js";
 import {
   PROCESS_PROVIDER,
   isProcessEvidenceProvider,
@@ -40,11 +41,7 @@ const COMPARISON_EVIDENCE_IDENTITIES = {
   },
   compare_web_screenshots: {
     predicate: "rea.web-screenshot-diff",
-    provider: {
-      id: "rea-cdp-browser",
-      name: "REA Chrome DevTools Protocol observation provider",
-      version: "2",
-    },
+    provider: CDP_BROWSER_PROVIDER_IDENTITY,
   },
 } as const;
 

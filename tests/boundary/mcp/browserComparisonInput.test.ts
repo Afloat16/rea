@@ -112,7 +112,7 @@ describe("browser comparison input boundary", () => {
       toolRegistrationOptions(contract),
       async (input) => {
         calls += 1;
-        const compared = await compareWebCaptureEvidence(provider, input);
+        const compared = await compareWebCaptureEvidence(input);
         return compared.ok
           ? delivery.toEvidenceToolResult(compared.value, contract, undefined)
           : delivery.toErrorToolResult(

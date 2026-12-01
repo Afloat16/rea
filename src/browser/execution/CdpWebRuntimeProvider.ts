@@ -20,7 +20,7 @@ import {
   type InspectWebEventListenersInput,
   type WebEventListeners,
 } from "../../domain/webEventListeners.js";
-import { CDP_BROWSER_PROVIDER_IDENTITY } from "../providerIdentities.js";
+import { CDP_BROWSER_PROVIDER_IDENTITY } from "../../domain/browserEvidenceProvider.js";
 import { CdpTargetSessionOwner } from "../CdpTargetSessionOwner.js";
 import { CdpRuntimeSession } from "./CdpRuntimeSession.js";
 import { CdpRuntimeSources } from "./CdpRuntimeSources.js";

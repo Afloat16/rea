@@ -6,8 +6,8 @@ import type {
   OptionalProviderLoadFailure,
   OptionalProviderLoadResult,
 } from "../ports/OptionalObservationProviders.js";
+import { CDP_BROWSER_PROVIDER_IDENTITY } from "../domain/browserEvidenceProvider.js";
 import {
-  CDP_BROWSER_PROVIDER_IDENTITY,
   PLAYWRIGHT_BROWSER_SCENARIO_PROVIDER_IDENTITY,
   CDP_ELECTRON_PROVIDER_IDENTITY,
   PLAYWRIGHT_ELECTRON_ACTIVE_PROVIDER_IDENTITY,

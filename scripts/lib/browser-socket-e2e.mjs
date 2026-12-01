@@ -6,7 +6,7 @@ import {
   inspectWebPageInputSchema,
   listBrowserTargetsInputSchema,
 } from "../../dist/domain/browserObservation.js";
-import { compareWebCapturesInputSchema } from "../../dist/domain/webCaptureDiffSchemas.js";
+import { compareWebCaptureEvidence } from "../../dist/application/BrowserObservationService.js";
 import { artifactCliEvidence } from "./artifact-e2e.mjs";
 
 /** Verify browser-socket discovery and inspection against HTTP discovery. */
@@ -84,15 +84,19 @@ export async function verifyBrowserSocketTransport({
     }),
   );
   if (!throughHttpInspection.ok) throw throughHttpInspection.error;
-  const compared = await provider.compareCaptures(
-    compareWebCapturesInputSchema.parse({
-      before: { inspection: throughHttpInspection.value },
-      after: { inspection: evidence.normalized_result },
-    }),
-  );
+  const compared = await compareWebCaptureEvidence({
+    before: { inspection: throughHttpInspection.value },
+    after: { inspection: evidence.normalized_result },
+  });
   if (!compared.ok) throw compared.error;
-  assert.equal(compared.value.dimensions.dom_structure.status, "unchanged");
-  assert.equal(compared.value.dimensions.scripts.status, "unchanged");
+  assert.equal(
+    compared.value.normalized_result.dimensions.dom_structure.status,
+    "unchanged",
+  );
+  assert.equal(
+    compared.value.normalized_result.dimensions.scripts.status,
+    "unchanged",
+  );
   return {
     targets: throughSocket.targets.length,
     revision: throughSocket.browser.revision,
