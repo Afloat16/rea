@@ -28,6 +28,7 @@ import {
 } from "../../../src/contracts/toolOutputSchemaPrimitives.js";
 
 import { JebProvider } from "../../../src/jeb/JebProvider.js";
+import { jebResultSchemas } from "../../../src/domain/jeb/jebAnalysis.js";
 import {
   startJebMcpFixture,
   jebPrimaryResponses,
@@ -36,6 +37,82 @@ import {
 const identity = { id: "jeb", name: "JEB", version: "5.48.0" } as const;
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
+
+it.each([
+  {
+    index: 0,
+    count: 4,
+    empty: false,
+    expected: ["a.dex", "b.dex", "c.dex"],
+    coverage: "complete",
+  },
+  {
+    index: 0,
+    count: 3,
+    empty: false,
+    expected: ["a.dex", "b.dex", "c.dex"],
+    coverage: "partial",
+  },
+  {
+    index: 2,
+    count: 4,
+    empty: false,
+    expected: ["c.dex"],
+    coverage: "partial",
+  },
+  { index: 3, count: 4, empty: false, expected: [], coverage: "partial" },
+  { index: 0, count: 4, empty: true, expected: [], coverage: "complete" },
+])(
+  "reports JEB inventory coverage through MCP at index=$index count=$count empty=$empty",
+  async ({ index, count, empty, expected, coverage }) => {
+    const inventory = empty
+      ? []
+      : ["a.dex", "b.dex", "c.dex"].map((unit_path) => ({
+          unit_path,
+          unit_type: "dex",
+        }));
+    const fixture = await startJebMcpFixture((tool) => {
+      if (tool !== "list_units") return jebPrimaryResponses[tool]!;
+      const args = z
+        .object({ index: z.number(), count: z.number() })
+        .parse(fixture.requests.at(-1)?.arguments);
+      return {
+        success: true,
+        units: inventory.slice(args.index, args.index + args.count),
+      };
+    });
+    onTestFinished(() => fixture.close());
+    const provider = new JebProvider({
+      environment: { REA_JEB_MCP_URL: fixture.endpoint },
+    });
+    const session = createTestBinarySession(() => {
+      throw new Error("JEB must not start a deep provider");
+    });
+    const { client } = await createApplicationMcpHarness({
+      session,
+      serverOptions: { jebAnalysis: provider, environment: {} },
+      clientIdentity: { name: "jeb-inventory", version: "1" },
+      schemaValidator: schemaValidation,
+    });
+    const called = await client.callTool({
+      name: "list_jeb_units",
+      arguments: { index, count },
+    });
+    expect(called.isError).not.toBe(true);
+    const evidence = parseEvidence(called.structuredContent);
+    const result = jebResultSchemas.list_jeb_units.parse(
+      evidence.normalized_result,
+    );
+    expect(result.units.map((unit) => unit.unit_path)).toEqual(expected);
+    expect(result).toMatchObject({ index, count, coverage });
+    expect(
+      session.evidenceById(evidence.evidence_id)?.normalized_result,
+    ).toMatchObject({ coverage });
+    expect(
+      fixture.requests.filter((request) => request.name === "list_units"),
+    ).toEqual([{ name: "list_units", arguments: { index, count } }]);
+  },
+);
 
 it("discovers current JEB operation support and recovery through binary_session", async () => {
   let availability: JebAnalysisAvailability = {

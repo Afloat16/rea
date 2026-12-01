@@ -529,13 +529,13 @@ export class JebProvider implements JebAnalysisPort {
       index,
       count,
       units,
-      coverage: units.length < count ? "complete" : "partial",
+      coverage: index === 0 && units.length < count ? "complete" : "partial",
     });
     return ok(
       createAnalysisExecution(result, this.#identity(engine.version), {
         rawResult: payload,
         limitations: [
-          "The engine caps unit pages at 100; a full page means more units may exist.",
+          "The engine caps unit pages at 100; a full page may omit later units, and a nonzero index leaves the inventory prefix unexamined.",
         ],
       }),
     );
