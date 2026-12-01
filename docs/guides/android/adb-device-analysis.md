@@ -163,11 +163,15 @@ Package, process, directory, feature, and service listings accept an optional
 positive integer `limit` and a zero-based `offset` among parsed rows. Use
 `--limit` and `--offset` on the CLI. Omitting both returns the full parsed
 listing. Paging trims the returned rows after ADB captures the listing. When
-paging omits rows, `coverage` is `partial` and the limitation reports the
-returned count, total parsed count, and selected page. Unparsed output can
-also make coverage partial. Repeat the operation with the next offset to
-continue. Each call captures a new listing, so rows may shift if device state
-changes between calls.
+paging omits rows, `coverage` is `partial`. The `page` object reports `offset`,
+`limit` (`null` when omitted), `returned`, the `total` parsed count, and
+`truncated`. Continue with `page.next_offset` until it is `null`; even a
+partial last page has no later parsed rows to request. An offset beyond the
+listing returns zero rows and no next offset. `page.total` excludes unparsed
+output, which is reported separately in `unparsed_lines` and can also make
+coverage partial. Exhausting the parsed pages does not resolve those omissions.
+Each call captures a new listing, so rows may shift if device state changes
+between calls.
 
 - **Package numeric declarations retain failures.** `inspect_adb_package`
   admits the first valid `userId` or `appId` as `user_id`: a nonnegative safe

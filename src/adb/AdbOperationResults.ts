@@ -1,4 +1,5 @@
 import { createAnalysisExecution } from "../ports/AnalysisProvider.js";
+import type { AdbListingPage } from "../domain/adb/adbDeviceAnalysis.js";
 import type { AdbUnparsedLines } from "./AdbUnparsedLines.js";
 import type {
   AdbBinarySelection,
@@ -32,7 +33,7 @@ export const pageListingItems = <T>(
   },
 ): {
   readonly items: T[];
-  readonly truncated: boolean;
+  readonly page: AdbListingPage;
   readonly limitations: readonly string[];
 } => {
   const offset = paging.offset ?? 0;
@@ -41,12 +42,25 @@ export const pageListingItems = <T>(
     paging.limit === undefined ? undefined : offset + paging.limit,
   );
   const truncated = sliced.length < items.length;
+  const nextOffset =
+    offset + sliced.length < items.length ? offset + sliced.length : null;
   const limitations = truncated
     ? [
-        `Returned ${String(sliced.length)} of ${String(items.length)} ${label} (offset ${String(offset)}${paging.limit === undefined ? "" : `, limit ${String(paging.limit)}`}); adjust offset or limit to read remaining entries.`,
+        `Returned ${String(sliced.length)} of ${String(items.length)} ${label} (offset ${String(offset)}${paging.limit === undefined ? "" : `, limit ${String(paging.limit)}`}); ${nextOffset === null ? "no later parsed entries in this capture" : `continue with offset ${String(nextOffset)} for later parsed entries`}.`,
       ]
     : [];
-  return { items: sliced, truncated, limitations };
+  return {
+    items: sliced,
+    page: {
+      offset,
+      limit: paging.limit ?? null,
+      returned: sliced.length,
+      total: items.length,
+      next_offset: nextOffset,
+      truncated,
+    },
+    limitations,
+  };
 };
 
 /**

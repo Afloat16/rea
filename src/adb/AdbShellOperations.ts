@@ -100,6 +100,7 @@ export const listAdbPackagesOperation = async ({
         serial: request.input.serial,
         scope: request.input.scope,
         packages: page.items,
+        page: page.page,
       },
       unparsedLines,
       provider,
@@ -107,7 +108,7 @@ export const listAdbPackagesOperation = async ({
         "base_apk_device_path is a device filesystem path, not a host-local path",
         ...page.limitations,
       ],
-      page.truncated,
+      page.page.truncated,
     ),
   );
 };
@@ -251,11 +252,12 @@ export const listAdbProcessesOperation = async ({
         serial: request.input.serial,
         columns,
         processes: page.items,
+        page: page.page,
       },
       unparsedLines,
       provider,
       page.limitations,
-      page.truncated,
+      page.page.truncated,
     ),
   );
 };
@@ -300,6 +302,7 @@ export const listAdbDirectoryOperation = async ({
         serial: request.input.serial,
         device_path: request.input.device_path,
         entries: page.items,
+        page: page.page,
       },
       unparsedLines,
       provider,
@@ -307,7 +310,7 @@ export const listAdbDirectoryOperation = async ({
         "Entry kinds derive from stat permission mode; directory contents and link targets may change during capture",
         ...page.limitations,
       ],
-      page.truncated,
+      page.page.truncated,
     ),
   );
 };
@@ -329,11 +332,16 @@ export const listAdbFeaturesOperation = async ({
   const page = pageListingItems(features, "features", request.input);
   return ok(
     parsedListingExecution(
-      { client, serial: request.input.serial, features: page.items },
+      {
+        client,
+        serial: request.input.serial,
+        features: page.items,
+        page: page.page,
+      },
       unparsedLines,
       provider,
       page.limitations,
-      page.truncated,
+      page.page.truncated,
     ),
   );
 };
@@ -355,11 +363,16 @@ export const listAdbServicesOperation = async ({
   const page = pageListingItems(services, "services", request.input);
   return ok(
     parsedListingExecution(
-      { client, serial: request.input.serial, services: page.items },
+      {
+        client,
+        serial: request.input.serial,
+        services: page.items,
+        page: page.page,
+      },
       unparsedLines,
       provider,
       page.limitations,
-      page.truncated,
+      page.page.truncated,
     ),
   );
 };

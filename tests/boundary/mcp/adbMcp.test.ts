@@ -1,5 +1,8 @@
 import type { RequestAnalysisPort } from "../../../src/ports/AnalysisProvider.js";
 import type { AdbRequest } from "../../../src/domain/adb/adbDeviceAnalysis.js";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished } from "vitest";
@@ -13,6 +16,9 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { assertAdvertisedMcpContracts } from "./mcpContractHarness.js";
+import { AdbProvider } from "../../../src/adb/AdbProvider.js";
+import { adbResultSchemas } from "../../../src/domain/adb/adbDeviceAnalysis.js";
+import { callOk } from "../../support/mcp/toolResult.js";
 
 const identity = { id: "adb", name: "Android Debug Bridge", version: null };
 
@@ -76,6 +82,14 @@ const results: Readonly<Record<string, unknown>> = {
   },
   list_adb_packages: {
     client: clientIdentity,
+    page: {
+      offset: 0,
+      limit: null,
+      returned: 1,
+      total: 1,
+      next_offset: null,
+      truncated: false,
+    },
     serial: "emulator-5554",
     scope: "third_party",
     packages: [
@@ -161,6 +175,14 @@ const results: Readonly<Record<string, unknown>> = {
   },
   list_adb_processes: {
     client: clientIdentity,
+    page: {
+      offset: 0,
+      limit: null,
+      returned: 1,
+      total: 1,
+      next_offset: null,
+      truncated: false,
+    },
     serial: "emulator-5554",
     columns: "USER PID PPID VSZ RSS WCHAN ADDR S NAME",
     processes: [
@@ -178,6 +200,14 @@ const results: Readonly<Record<string, unknown>> = {
   },
   list_adb_directory: {
     client: clientIdentity,
+    page: {
+      offset: 0,
+      limit: null,
+      returned: 1,
+      total: 1,
+      next_offset: null,
+      truncated: false,
+    },
     serial: "emulator-5554",
     device_path: "/data/local/tmp",
     entries: [
@@ -197,6 +227,14 @@ const results: Readonly<Record<string, unknown>> = {
   },
   list_adb_features: {
     client: clientIdentity,
+    page: {
+      offset: 0,
+      limit: null,
+      returned: 1,
+      total: 1,
+      next_offset: null,
+      truncated: false,
+    },
     serial: "emulator-5554",
     features: [{ name: "android.hardware.camera", version: null }],
     unparsed_lines: [],
@@ -204,6 +242,14 @@ const results: Readonly<Record<string, unknown>> = {
   },
   list_adb_services: {
     client: clientIdentity,
+    page: {
+      offset: 0,
+      limit: null,
+      returned: 1,
+      total: 1,
+      next_offset: null,
+      truncated: false,
+    },
     serial: "emulator-5554",
     services: [
       { name: "package", interface: "android.content.pm.IPackageManager" },
@@ -404,6 +450,125 @@ it("advertises exact valid ADB schemas and records inline evidence through MCP",
     coverage: "complete",
   });
 });
+
+it.skipIf(process.platform === "win32").each([false, true])(
+  "follows ADB pages to exhaustion through MCP with unparsed output=%s",
+  async (malformed) => {
+    const root = await mkdtemp(join(tmpdir(), "rea-adb-pages-"));
+    onTestFinished(() => rm(root, { recursive: true, force: true }));
+    const binary = join(root, "adb");
+    await writeFile(
+      binary,
+      `#!/bin/sh
+if [ "$1" = "version" ]; then
+  printf 'Android Debug Bridge version 1.0.41\\nVersion 34.0.5-stub\\nInstalled as %s\\n' "$0"
+elif [ "$1" = "-s" ]; then
+  printf 'package:/data/app/a/base.apk=com.a\\npackage:/data/app/b/base.apk=com.b\\npackage:/data/app/c/base.apk=com.c\\n'
+  ${malformed ? "printf 'unrecognized package record\\n'" : ":"}
+fi
+`,
+      { mode: 0o755 },
+    );
+    const server = createServer(
+      {
+        kind: "session",
+        session: createTestBinarySession(() => {
+          throw new Error("deep provider must not start");
+        }),
+      },
+      {
+        adbDeviceAnalysis: new AdbProvider({
+          environment: { REA_ADB_PATH: binary },
+        }),
+      },
+    );
+    onTestFinished(() => server.close());
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    await server.connect(serverTransport);
+    const client = new Client(
+      { name: "adb-pages", version: "0.0.0" },
+      { jsonSchemaValidator: createMcpSchemaValidation() },
+    );
+    onTestFinished(() => client.close());
+    await client.connect(clientTransport);
+
+    const expectedPages = [
+      {
+        offset: 0,
+        limit: 1,
+        returned: 1,
+        total: 3,
+        next_offset: 1,
+        truncated: true,
+      },
+      {
+        offset: 1,
+        limit: 1,
+        returned: 1,
+        total: 3,
+        next_offset: 2,
+        truncated: true,
+      },
+      {
+        offset: 2,
+        limit: 1,
+        returned: 1,
+        total: 3,
+        next_offset: null,
+        truncated: true,
+      },
+    ];
+    const packages: string[] = [];
+    let offset: number | null = 0;
+    while (offset !== null) {
+      expect(packages.length).toBeLessThan(3);
+      const response = await callOk(client, "list_adb_packages", {
+        serial: "test-device",
+        limit: 1,
+        offset,
+      });
+      const evidence = parseEvidence(response.structuredContent);
+      const report = adbResultSchemas.list_adb_packages.parse(
+        evidence.normalized_result,
+      );
+      expect(report).toMatchObject({
+        page: expectedPages[packages.length],
+        coverage: "partial",
+      });
+      expect(report.unparsed_lines).toEqual(
+        malformed ? ["unrecognized package record"] : [],
+      );
+      packages.push(...report.packages.map((entry) => entry.package_name));
+      offset = report.page.next_offset;
+      if (offset === null)
+        expect(evidence.limitations).toContainEqual(
+          expect.stringContaining("no later parsed entries in this capture"),
+        );
+    }
+    expect(packages).toEqual(["com.a", "com.b", "com.c"]);
+
+    const pastEnd = await callOk(client, "list_adb_packages", {
+      serial: "test-device",
+      limit: 1,
+      offset: Number.MAX_SAFE_INTEGER,
+    });
+    expect(
+      parseEvidence(pastEnd.structuredContent).normalized_result,
+    ).toMatchObject({
+      packages: [],
+      page: {
+        offset: Number.MAX_SAFE_INTEGER,
+        limit: 1,
+        returned: 0,
+        total: 3,
+        next_offset: null,
+        truncated: true,
+      },
+      coverage: "partial",
+    });
+  },
+);
 
 it("rejects invalid tool input before reaching the provider", async () => {
   const provider: RequestAnalysisPort<AdbRequest> = {

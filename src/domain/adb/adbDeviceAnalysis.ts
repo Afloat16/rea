@@ -716,6 +716,28 @@ export type AdbPackageNumericIssues = z.infer<
   typeof adbPackageNumericIssuesSchema
 >;
 
+const adbListingPageSchema = z.strictObject({
+  offset: z.int().nonnegative(),
+  limit: z.int().positive().nullable(),
+  returned: z.int().nonnegative(),
+  total: z
+    .int()
+    .nonnegative()
+    .describe("Parsed rows before paging; unparsed lines are not counted"),
+  next_offset: z
+    .int()
+    .nonnegative()
+    .nullable()
+    .describe(
+      "Next parsed-row offset, or null when this capture has no later rows",
+    ),
+  truncated: z
+    .boolean()
+    .describe("This page omits parsed rows, including rows before its offset"),
+});
+
+export type AdbListingPage = z.infer<typeof adbListingPageSchema>;
+
 /** Portable ADB observations with explicit identity and coverage limitations. */
 export const adbResultSchemas = {
   inspect_adb_client: z.strictObject({
@@ -746,6 +768,7 @@ export const adbResultSchemas = {
   }),
   list_adb_packages: z.strictObject({
     client,
+    page: adbListingPageSchema,
     serial: z.string().min(1),
     scope: z.enum(["all", "third_party", "system"]),
     packages: z.array(
@@ -831,6 +854,7 @@ export const adbResultSchemas = {
   }),
   list_adb_processes: z.strictObject({
     client,
+    page: adbListingPageSchema,
     serial: z.string().min(1),
     columns: z.string().nullable(),
     processes: z.array(
@@ -848,6 +872,7 @@ export const adbResultSchemas = {
   }),
   list_adb_directory: z.strictObject({
     client,
+    page: adbListingPageSchema,
     serial: z.string().min(1),
     device_path: z.string().min(1),
     entries: z.array(
@@ -867,6 +892,7 @@ export const adbResultSchemas = {
   }),
   list_adb_features: z.strictObject({
     client,
+    page: adbListingPageSchema,
     serial: z.string().min(1),
     features: z.array(
       z.strictObject({
@@ -879,6 +905,7 @@ export const adbResultSchemas = {
   }),
   list_adb_services: z.strictObject({
     client,
+    page: adbListingPageSchema,
     serial: z.string().min(1),
     services: z.array(
       z.strictObject({
