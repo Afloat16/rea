@@ -4,7 +4,10 @@ import { setImmediate } from "node:timers/promises";
 import { createGunzip, type Gunzip } from "node:zlib";
 
 import { readFileHandleChunks } from "../../filesystem/readFileHandleChunks.js";
-import { readArtifactFileBytes } from "../ArtifactFileRange.js";
+import {
+  assertArtifactFileRange,
+  readArtifactFileBytes,
+} from "../ArtifactFileRange.js";
 import { assertArtifactReadActive } from "../../resources/index.js";
 import {
   ParseFailureError,
@@ -12,6 +15,8 @@ import {
 } from "../../domain/parseFailure.js";
 
 const SCAN_CHUNK_BYTES = 64 * 1024;
+const READ_AHEAD_AFTER_REQUESTS = 8;
+const READ_AHEAD_MAX_GAP_BYTES = 4 * 1024;
 
 /** Unconsumed non-zero carrier bytes left after the stream ended. */
 export interface TrailingCarrierBytes {
@@ -56,9 +61,14 @@ export interface TarByteStream {
   close(): void;
 }
 
-/** Positional reads of an uncompressed tar carrier. */
+/** Positional reads with a bounded window for nearby uncompressed tar headers. */
 export class PlainTarStream implements TarByteStream {
+  // not-an-allowance: logical read cursor; the gap comparison only selects read-ahead.
   #position = 0;
+  #buffer: Buffer = Buffer.alloc(0);
+  #bufferOffset = 0;
+  #lastReadEnd = 0;
+  #nearbyReads = 0;
 
   constructor(
     private readonly handle: Pick<FileHandle, "read">,
@@ -71,15 +81,54 @@ export class PlainTarStream implements TarByteStream {
 
   async read(length: number, signal?: AbortSignal): Promise<Buffer> {
     const available = Math.min(length, this.size - this.#position);
-    const bytes = await readArtifactFileBytes(
-      "tar",
-      this.handle,
-      this.#position,
-      available,
-      this.size,
-      signal,
-    );
+    const nearbyReads =
+      available < SCAN_CHUNK_BYTES &&
+      this.#lastReadEnd > 0 &&
+      this.#position - this.#lastReadEnd <= READ_AHEAD_MAX_GAP_BYTES
+        ? this.#nearbyReads + 1
+        : 0;
+    const bufferedOffset = this.#position - this.#bufferOffset;
+    let bytes: Buffer;
+    if (
+      available >= 0 &&
+      bufferedOffset >= 0 &&
+      available <= this.#buffer.length - bufferedOffset
+    ) {
+      assertArtifactFileRange("tar", this.#position, available, this.size);
+      assertArtifactReadActive(signal);
+      bytes = this.#buffer.subarray(bufferedOffset, bufferedOffset + available);
+    } else if (
+      available > 0 &&
+      available < SCAN_CHUNK_BYTES &&
+      nearbyReads >= READ_AHEAD_AFTER_REQUESTS
+    ) {
+      assertArtifactFileRange("tar", this.#position, available, this.size);
+      // Wait for a header-dense run, so a few extension headers between large
+      // payloads do not trigger reads of data that the inventory will skip.
+      this.#buffer = await readArtifactFileBytes(
+        "tar",
+        this.handle,
+        this.#position,
+        Math.min(SCAN_CHUNK_BYTES, this.size - this.#position),
+        this.size,
+        signal,
+      );
+      this.#bufferOffset = this.#position;
+      bytes = this.#buffer.subarray(0, available);
+    } else {
+      this.#buffer = Buffer.alloc(0);
+      bytes = await readArtifactFileBytes(
+        "tar",
+        this.handle,
+        this.#position,
+        available,
+        this.size,
+        signal,
+      );
+    }
     this.#position += bytes.length;
+    this.#lastReadEnd = this.#position;
+    this.#nearbyReads = nearbyReads;
     return bytes;
   }
 
@@ -95,6 +144,7 @@ export class PlainTarStream implements TarByteStream {
 
   close(): void {
     this.#position = this.size;
+    this.#buffer = Buffer.alloc(0);
   }
 }
 

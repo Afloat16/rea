@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { crc32, deflateRawSync, gzipSync } from "node:zlib";
 import { buffer } from "node:stream/consumers";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { waitFor } from "../../../tests/support/testWait.js";
 
@@ -23,7 +23,11 @@ import type {
 import { TarArtifactReader } from "./TarArtifactReader.js";
 import { walkTar } from "./TarWalk.js";
 import { DEFAULT_TAR_READER_LIMITS } from "../../domain/artifactReaderLimits.js";
-import { GzipTarStream, TarStreamEnded } from "./TarByteStream.js";
+import {
+  GzipTarStream,
+  PlainTarStream,
+  TarStreamEnded,
+} from "./TarByteStream.js";
 import {
   gzipTarFixture,
   RELEASE_TAR_MEMBERS,
@@ -76,6 +80,95 @@ const read = async (bytes: Buffer, options: { expanded?: number } = {}) => {
     await reader.close();
   }
 };
+
+describe("stored tar header reads", () => {
+  it("shares nearby reads without changing retained blocks or large reads", async () => {
+    const source = Buffer.from(
+      Array.from({ length: 224 * 1024 }, (_, index) => index % 251),
+    );
+    const handle = await open(await write("blocks.tar", source), "r");
+    const stream = new PlainTarStream(handle, source.length);
+    const reads = vi.spyOn(handle, "read");
+    try {
+      const retained: Buffer[] = [];
+      for (let index = 0; index < 256; index++) {
+        const block = await stream.read(512);
+        if (index < 16) retained.push(block);
+        expect(
+          block.equals(source.subarray(index * 512, (index + 1) * 512)),
+        ).toBe(true);
+      }
+      expect(reads.mock.calls.length).toBeLessThan(16);
+      for (const [index, block] of retained.entries())
+        expect(
+          block.equals(source.subarray(index * 512, (index + 1) * 512)),
+        ).toBe(true);
+      expect(
+        (await stream.read(64 * 1024)).equals(
+          source.subarray(128 * 1024, 192 * 1024),
+        ),
+      ).toBe(true);
+      expect(
+        (await stream.read(64 * 1024)).equals(source.subarray(192 * 1024)),
+      ).toBe(true);
+      expect(await stream.read(512)).toHaveLength(0);
+      expect(stream.position).toBe(source.length);
+    } finally {
+      stream.close();
+      await handle.close();
+    }
+  });
+
+  it("keeps distant headers positional instead of reading skipped payloads", async () => {
+    const source = Buffer.alloc(512 * 1024, 0x37);
+    const handle = await open(await write("payloads.tar", source), "r");
+    const stream = new PlainTarStream(handle, source.length);
+    const reads = vi.spyOn(handle, "read");
+    try {
+      expect((await stream.read(512)).equals(source.subarray(0, 512))).toBe(
+        true,
+      );
+      expect(await stream.skip(256 * 1024)).toBe(256 * 1024);
+      expect((await stream.read(512)).equals(source.subarray(0, 512))).toBe(
+        true,
+      );
+      expect(reads).toHaveBeenCalledTimes(2);
+      expect(reads).toHaveBeenNthCalledWith(1, expect.any(Buffer), 0, 512, 0);
+      expect(reads).toHaveBeenNthCalledWith(
+        2,
+        expect.any(Buffer),
+        0,
+        512,
+        256 * 1024 + 512,
+      );
+      expect(stream.position).toBe(256 * 1024 + 1024);
+    } finally {
+      stream.close();
+      await handle.close();
+    }
+  });
+
+  it("honors cancellation before serving buffered bytes", async () => {
+    const source = Buffer.alloc(16384, 0x61);
+    const handle = await open(await write("cancelled.tar", source), "r");
+    const stream = new PlainTarStream(handle, source.length);
+    const controller = new AbortController();
+    try {
+      for (let index = 0; index < 10; index++) await stream.read(512);
+      controller.abort();
+      await expect(stream.read(512, controller.signal)).rejects.toMatchObject({
+        reason: "cancelled",
+      });
+      expect(stream.position).toBe(5120);
+      stream.close();
+      expect(stream.position).toBe(source.length);
+      expect(await stream.read(512)).toHaveLength(0);
+    } finally {
+      stream.close();
+      await handle.close();
+    }
+  });
+});
 
 describe("tar recognition", () => {
   it("claims ustar, GNU and gzip-wrapped tar but not plain gzip", () => {
