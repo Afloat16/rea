@@ -134,7 +134,10 @@ operation `describe_desktop_application_task` and predicate type
   records share a `type`, `kind`, `format` or `category` field, as `/nodes`
   matching `[format=BOOK]`, and a count guard of the innermost array an edit
   went through, as for XML; SQLite tables gain rows added,
-  changed and removed, by primary key, and their new row count. An XML file,
+  changed and removed, by primary key, and their new row count. When a complete
+  final inventory no longer contains a previously read table, its rows are
+  checked as removed with a count of zero. An unread or omitted table in a
+  partial inventory does not establish row removal. An XML file,
   and the JSON, key file and XML views of a zip archive's entries, gain checks
   by [selectors](#pointers-and-selectors) and never through an element by
   position: in XML, first [`text_equals`](#whole-text) for each element whose

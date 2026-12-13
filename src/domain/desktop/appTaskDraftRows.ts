@@ -74,8 +74,15 @@ export const rowSuggestions = (
   final: Version,
 ): Suggestion[] => {
   const before = tableViews(baseline);
+  const after = tableViews(final);
+  // Only a complete inventory establishes that a previously read table is
+  // gone. Reuse its columns to express the same row removals as an empty table.
+  if (after.complete)
+    for (const [name, table] of before.tables)
+      if (table !== undefined && !after.tables.has(name))
+        after.tables.set(name, { ...table, rows: [] });
   const suggestions: Suggestion[] = [];
-  for (const [name, table] of tableViews(final).tables) {
+  for (const [name, table] of after.tables) {
     if (table === undefined) continue;
     const previousTable = before.tables.get(name);
     if (

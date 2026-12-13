@@ -20,6 +20,52 @@ const draft = (before: JsonValue, after: JsonValue) =>
 
 describe("SQLite draft row boundaries", () => {
   it.each([
+    { label: "keyed", key: ["id"], where: { id: 1 } },
+    { label: "unkeyed", key: [], where: { id: 1, body: "kept" } },
+  ])(
+    "drafts removed $label rows when their table disappears",
+    ({ key, where }) => {
+      const before = database({
+        notes: { ...table("kept"), primary_key: key },
+      });
+      const after = database({});
+      const checks = draft(before, after)?.suggested ?? [];
+
+      expect(checks).toEqual([
+        { kind: "row_absent", file: FILE, table: "notes", where },
+        { kind: "row_count", file: FILE, table: "notes", equals: 0 },
+      ]);
+      for (const [view, passed] of [
+        [before, false],
+        [after, true],
+      ] as const)
+        expect(
+          evaluateTaskChecks(
+            checks.map((check, index) => ({
+              ...check,
+              id: `removed-${String(index)}`,
+            })),
+            new Map([[FILE, { format: "sqlite", view }]]),
+          ).map((result) => result.passed),
+        ).toEqual([passed, passed]);
+    },
+  );
+
+  it.each([
+    database({}, true),
+    database({ notes: { error: "permission denied" } }),
+    database({ notes: table("kept", true) }),
+  ])("does not treat an unread final table as deleted: %j", (after) => {
+    const before = database({ notes: table("kept") });
+    expect(draft(before, after)?.suggested ?? []).toEqual([]);
+  });
+
+  it("suggests no row edit when only an empty table is removed", () => {
+    const before = database({ notes: { ...table("unused"), rows: [] } });
+    expect(draft(before, database({}))?.suggested ?? []).toEqual([]);
+  });
+
+  it.each([
     database({ notes: table("kept", true) }),
     database({ notes: { error: "permission denied" } }),
     database({}, true),
