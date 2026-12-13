@@ -5,12 +5,17 @@ import { numberOf } from "./appTaskChecks.js";
 /** How far a decimal the app writes as text may drift, such as `437.80000000000001` for 437.8, and still match. */
 export const DECIMAL_TOLERANCE = 0.001;
 
-/** A decimal string as the number it spells: digits, a point and digits, as both evaluators read a numeral; undefined for anything else. */
+/** A decimal string as a number whose precision supports the drafted tolerance; undefined when its text must stay exact. */
 export const decimalOf = (value: JsonValue | undefined): number | undefined => {
   if (typeof value !== "string" || !/^-?\d+\.\d+$/u.test(value))
     return undefined;
   const number = Number(value);
-  return Number.isFinite(number) ? number : undefined;
+  // At large magnitudes, distinct decimals farther apart than the tolerance
+  // round to the same double. Keep those values as exact strings.
+  return Number.isFinite(number) &&
+    Math.abs(number) * Number.EPSILON <= DECIMAL_TOLERANCE
+    ? number
+    : undefined;
 };
 
 /** Whether a decimal's number is within the tolerance of a baseline value, read as the evaluators read a number, `"10"` and `"1e1"` included, so a check by number would pass there too. */

@@ -244,7 +244,7 @@ operation `describe_desktop_application_task` and predicate type
     no text that is added or removed there, such as an image or a line break,
     keeps its own, since the text check never reads it. A decimal that is an
     element's only text, such as a spreadsheet cell's, is checked by its
-    number instead. Free text that gains a line, such as a shopping list,
+    number instead when that number supports the draft's precision. Free text that gains a line, such as a shopping list,
     uses `text_equals` on the whole text: the current XML checks cannot
     compare an unstructured line as a whole item. This can reject a correct
     edit that puts the item elsewhere or changes spacing. Text an app keeps in an attribute, one element per run, as Scribus's
@@ -324,7 +324,9 @@ operation `describe_desktop_application_task` and predicate type
     members of an element a text check reads, which are runs of its text,
     for an element in mixed content, or for noise.
   - A decimal written as text, such as `146.83`, is suggested as a number
-    with `tolerance: 0.001`, unless the seed's value, read as the evaluator
+    with `tolerance: 0.001` when the number's floating-point resolution supports
+    that tolerance; wider values keep exact text checks. It also stays exact
+    when the seed's value, read as the evaluator
     reads a number (`10` and `1e1` included), is that close too. A
     `value_equals` that would pass on the seed's value is not suggested.
   - An element placed by its own position, holding numeric `x` and `y` as a

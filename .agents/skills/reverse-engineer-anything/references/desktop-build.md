@@ -549,7 +549,8 @@ per task, each with its own name.
   new one. Copy one or two into `checks`; they pass on the seed, which is
   fine, since the export needs only one check to fail there.
 - The draft suggests a decimal the app writes as text, such as `146.83`,
-  as a number with `tolerance: 0.001`; keep the tolerance for any number
+  as a number with `tolerance: 0.001` when floating-point precision supports
+  that tolerance; wider values stay exact text. Keep the tolerance for any number
   you check that way.
 - When the draft shows an XML document's changes as `lines`, REA read it
   as text, for example because its DOCTYPE declares entities. Selectors are

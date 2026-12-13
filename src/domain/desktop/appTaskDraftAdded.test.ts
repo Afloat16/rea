@@ -1019,6 +1019,31 @@ describe("draftTaskFiles for decimals near a seed the evaluator reads as a numbe
 });
 
 describe("draftTaskFiles for decimals", () => {
+  describe.each([
+    ["element text", (value: string) => `<doc><total>${value}</total></doc>`],
+    ["attribute", (value: string) => `<doc><total amount="${value}"/></doc>`],
+  ])("wide decimals in %s", (_kind, document) => {
+    it.each([
+      ["9007199254740992.25", "9007199254740992.75"],
+      ["-9007199254740992.25", "-9007199254740992.75"],
+      ["10000000000000.0011", "10000000000000.0029"],
+    ])("keeps %s exact instead of accepting %s", (wanted, different) => {
+      const before = document("1.0");
+      const after = document(wanted);
+      const draft = xmlDraft(before, after);
+
+      expect(draft.suggested).not.toEqual([]);
+      expect(passing(FILE, xml(before), draft.suggested)).not.toContain(true);
+      expect(passing(FILE, xml(after), draft.suggested).every(Boolean)).toBe(
+        true,
+      );
+      expect(
+        passing(FILE, xml(document(different)), draft.suggested),
+      ).not.toContain(true);
+      expect(draft.suggested.some((check) => "tolerance" in check)).toBe(false);
+    });
+  });
+
   it("checks a decimal the app writes as text by its number within 0.001, unless the seed's is that close too", () => {
     const shape = (x: string, y: string, size: string) =>
       `<doc><shape name="logo" x="${x}" y="${y}" size="${size}"/></doc>`;
