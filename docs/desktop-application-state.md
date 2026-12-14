@@ -349,6 +349,10 @@ each, with counts):
   written `~0` and `~1` as in a JSON pointer, so `[a/b]` `c` and `[a]` `b/c`
   stay apart.
 - `rows` for SQLite: `table:` and the row's primary key, or the whole row when
-  the table has none.
+  the table has none or its key contains null. Column names align values
+  across table rebuilds, so reordering columns alone is not a row change.
+  Whole-row identities use the baseline's column order, with new columns
+  appended; composite keys retain the baseline's key order. A changed column
+  name remains a change even when its positional value is the same.
 - `content` for binary files, and `unreadable` when either version has no
   view.

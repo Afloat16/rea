@@ -146,6 +146,88 @@ describe("diffStateViews", () => {
   });
 });
 
+describe("SQLite column identity", () => {
+  const database = (
+    columns: string[],
+    primary_key: string[],
+    rows: (string | number | null)[][],
+  ) => ({ tables: { notes: { columns, primary_key, rows } } });
+
+  it.each([
+    { kind: "primary key", key: ["id"], id: 1 },
+    { kind: "whole row", key: [], id: 1 },
+    { kind: "nullable primary key", key: ["id"], id: null },
+  ])("aligns $kind rows by column names after a rebuild", ({ key, id }) => {
+    const before = database(["id", "first", "second"], key, [
+      [id, "alpha", "beta"],
+    ]);
+    const after = database(["second", "id", "first"], key, [
+      ["beta", id, "alpha"],
+    ]);
+    expect(diffStateViews("sqlite", before, after)).toMatchObject({
+      added_count: 0,
+      removed_count: 0,
+      changed_count: 0,
+      complete: true,
+    });
+  });
+
+  it.each([
+    { kind: "primary key", key: ["id"], id: 1, added: 0, changed: 1 },
+    { kind: "whole row", key: [], id: 1, added: 1, changed: 0 },
+    {
+      kind: "nullable primary key",
+      key: ["id"],
+      id: null,
+      added: 1,
+      changed: 0,
+    },
+  ])(
+    "detects changed $kind values when positional arrays are identical",
+    ({ key, id, added, changed }) => {
+      const before = database(["id", "first", "second"], key, [
+        [id, "alpha", "beta"],
+      ]);
+      const after = database(["id", "second", "first"], key, [
+        [id, "alpha", "beta"],
+      ]);
+      expect(diffStateViews("sqlite", before, after)).toMatchObject({
+        added_count: added,
+        removed_count: added,
+        changed_count: changed,
+      });
+    },
+  );
+
+  it("aligns the same composite primary key when its declaration order changes", () => {
+    const before = database(
+      ["first", "second", "body"],
+      ["second", "first"],
+      [["alpha", "beta", "kept"]],
+    );
+    const after = database(
+      ["second", "body", "first"],
+      ["first", "second"],
+      [["beta", "kept", "alpha"]],
+    );
+    expect(diffStateViews("sqlite", before, after)).toMatchObject({
+      added_count: 0,
+      removed_count: 0,
+      changed_count: 0,
+    });
+  });
+
+  it("retains a column-name change even when its values are unchanged", () => {
+    expect(
+      diffStateViews(
+        "sqlite",
+        database(["id", "title"], ["id"], [[1, "kept"]]),
+        database(["id", "body"], ["id"], [[1, "kept"]]),
+      ),
+    ).toMatchObject({ changed: ["notes:[1]"], changed_count: 1 });
+  });
+});
+
 describe("diffStateViews fidelity", () => {
   it("preserves significant keyfile whitespace in views and differences", () => {
     const view = (suffix: string, unicode: string, padding: string) =>

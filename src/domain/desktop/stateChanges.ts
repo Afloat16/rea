@@ -289,6 +289,19 @@ export const sqliteRowKey = (
       : undefined;
 };
 
+/** Align retained column names to the baseline's order, then append new names. */
+const columnOrder = (
+  columns: readonly JsonValue[],
+  baseline: readonly JsonValue[],
+): readonly number[] => {
+  const positions = new Map(baseline.map((name, index) => [name, index]));
+  const rank = (index: number) =>
+    positions.get(columns[index]!) ?? baseline.length + index;
+  return columns
+    .map((_name, index) => index)
+    .toSorted((left, right) => rank(left) - rank(right));
+};
+
 /**
  * `table:key` → row for SQLite views, keyed by primary key when there is one.
  * Tables unread in either version are skipped, so their rows are not misreported.
@@ -296,6 +309,7 @@ export const sqliteRowKey = (
 const rowEntries = (
   view: JsonValue,
   skipped: ReadonlySet<string>,
+  baseline: Readonly<Record<string, JsonValue>>,
 ): Map<string, string> => {
   const entries = new Map<string, string>();
   for (const [name, table] of Object.entries(tablesOf(view))) {
@@ -305,18 +319,35 @@ const rowEntries = (
     const keyColumns = Array.isArray(table.primary_key)
       ? table.primary_key
       : [];
-    const keyOf = sqliteRowKey(columns, keyColumns);
+    const previous = baseline[name];
+    const reference = isRecord(previous) ? previous : table;
+    const order = columnOrder(
+      columns,
+      Array.isArray(reference.columns) ? reference.columns : columns,
+    );
+    const keyOrder = columnOrder(
+      keyColumns,
+      Array.isArray(reference.primary_key) ? reference.primary_key : keyColumns,
+    );
+    const keyOf = sqliteRowKey(
+      columns,
+      keyOrder.map((index) => keyColumns[index]!),
+    );
+    const schema = JSON.stringify(order.map((index) => columns[index]));
+    const reordered = order.some((index, position) => index !== position);
     const seen = new Map<string, number>();
     for (const row of table.rows) {
       if (!Array.isArray(row)) continue;
-      const value = JSON.stringify(row);
+      const value = JSON.stringify(
+        reordered ? order.map((index) => row[index]) : row,
+      );
       // Rows without a key are compared as a multiset of whole rows.
       const identity = keyOf(row) ?? value;
       const occurrence = seen.get(identity) ?? 0;
       seen.set(identity, occurrence + 1);
       entries.set(
         `${name}:${identity}${occurrence === 0 ? "" : `#${String(occurrence)}`}`,
-        value,
+        `${schema}\n${value}`,
       );
     }
   }
@@ -395,10 +426,11 @@ const compareViews = (
       return compareMaps("keys", keyEntries(before), keyEntries(after));
     case "sqlite": {
       const unread = new Set([...unreadTables(before), ...unreadTables(after)]);
+      const baseline = tablesOf(before);
       return compareMaps(
         "rows",
-        rowEntries(before, unread),
-        rowEntries(after, unread),
+        rowEntries(before, unread, baseline),
+        rowEntries(after, unread, baseline),
       );
     }
     case "binary":

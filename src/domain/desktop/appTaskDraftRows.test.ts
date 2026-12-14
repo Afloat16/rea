@@ -123,7 +123,7 @@ describe("SQLite draft row boundaries", () => {
           truncated: false,
         },
       });
-    expect(draft(before, reordered("kept"))?.suggested ?? []).toEqual([]);
+    expect(draft(before, reordered("kept"))).toBeUndefined();
     const after = reordered("edited");
     const checks = draft(before, after)?.suggested ?? [];
     expect(checks).toEqual([
@@ -145,4 +145,42 @@ describe("SQLite draft row boundaries", () => {
         ).map((result) => result.passed),
       ).toEqual([passed]);
   });
+});
+
+it("drafts changed column values even when a rebuild keeps the same positional row", () => {
+  const before = database({
+    notes: {
+      columns: ["id", "first", "second"],
+      primary_key: ["id"],
+      rows: [[1, "alpha", "beta"]],
+      truncated: false,
+    },
+  });
+  const after = database({
+    notes: {
+      columns: ["id", "second", "first"],
+      primary_key: ["id"],
+      rows: [[1, "alpha", "beta"]],
+      truncated: false,
+    },
+  });
+  const checks = draft(before, after)?.suggested ?? [];
+  expect(checks).toEqual([
+    {
+      kind: "row_present",
+      file: FILE,
+      table: "notes",
+      where: { id: 1, second: "alpha", first: "beta" },
+    },
+  ]);
+  for (const [view, passed] of [
+    [before, false],
+    [after, true],
+  ] as const)
+    expect(
+      evaluateTaskChecks(
+        checks.map((check) => ({ ...check, id: "changed" })),
+        new Map([[FILE, { format: "sqlite", view }]]),
+      ).map((result) => result.passed),
+    ).toEqual([passed]);
 });
