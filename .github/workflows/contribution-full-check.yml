@@ -1,22 +1,11 @@
 name: Contribution full check
-run-name: Verify contribution source ${{ inputs.source_ref || 'managed-native-export-summary' }}
+run-name: Verify five previously frozen contribution sources
 
 on:
   push:
     branches:
       - ci/rea-contribution-validation-20261214
   workflow_dispatch:
-    inputs:
-      source_ref:
-        description: Exact commit or owned contribution branch to verify
-        required: true
-        default: cfe16b5b4eafca219c83f85870087979c1e6fae8
-        type: string
-      expected_tree:
-        description: Frozen source tree identity
-        required: true
-        default: b5cd9486168856fca7a55ec150cab1b199948fb4
-        type: string
 
 permissions:
   contents: read
@@ -27,7 +16,27 @@ concurrency:
 
 jobs:
   check:
-    name: Full repository check at frozen tree
+    name: Full check (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - name: sqlite-draft
+            source_ref: dd67bcef0060ef3b05e51718f2be6a76ddf1cc1b
+            expected_tree: 31a40f28d53154b9eea97839ad3f6cc30654c7bb
+          - name: elf-search
+            source_ref: 0ed3e947f910121a79634c4198b248645b99f06d
+            expected_tree: f20f7f98ff8d3e0c09a72a9bed25495f5ff9a136
+          - name: sqlite-identity
+            source_ref: 359a75f00452478e99d53450c77dd1d7a58b87e7
+            expected_tree: 26a9e321bdd118f32e24510bb942c90f9e70e016
+          - name: capture-summary
+            source_ref: d7bc30d58366967558f5f47dd1e429aadf849ce5
+            expected_tree: 3d2119de1bac2021cc3155da613454e997366c4c
+          - name: zip-cache
+            source_ref: 4efb409656e0edad3545829605be83deb1214179
+            expected_tree: 9e2e7559c1e73d25abb7faa63d4e4050504bbc8f
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -38,12 +47,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Afloat16/rea
-          ref: ${{ inputs.source_ref || 'cfe16b5b4eafca219c83f85870087979c1e6fae8' }}
+          ref: ${{ matrix.source_ref }}
           persist-credentials: false
           fetch-depth: 1
       - name: Require the reviewed source tree
         env:
-          EXPECTED_TREE: ${{ inputs.expected_tree || 'b5cd9486168856fca7a55ec150cab1b199948fb4' }}
+          EXPECTED_TREE: ${{ matrix.expected_tree }}
         shell: bash
         run: |
           set -euo pipefail
@@ -76,7 +85,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: contribution-check-reports
+          name: contribution-check-reports-${{ matrix.name }}
           path: |
             contribution-source.log
             contribution-full-check.log
