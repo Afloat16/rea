@@ -40,12 +40,12 @@ const tableViews = (version: Version) => {
 const rowWhere = (
   table: TableView,
   row: readonly JsonValue[],
-  keep: (column: string) => boolean,
+  keep: (column: string, index: number) => boolean,
 ): Record<string, JsonValue> =>
   Object.fromEntries(
     table.columns.flatMap((column, index) => {
       const value = row[index] ?? null;
-      return keep(column) && !isTimestamp(value) ? [[column, value]] : [];
+      return keep(column, index) && !isTimestamp(value) ? [[column, value]] : [];
     }),
   );
 
@@ -109,15 +109,21 @@ export const rowSuggestions = (
     };
     const oldRows = indexRows(old);
     const newRows = indexRows(table);
+    // A table rebuild can reorder columns. Resolve their correspondence once
+    // for all paired rows instead of searching both schemas for every cell.
+    const oldColumns = new Map(
+      old.columns.map((column, index) => [column, index]),
+    );
+    const keyColumns = new Set(table.key);
     for (const [id, row] of newRows.keyed) {
       const previous = oldRows.keyed.get(id);
       const includeColumn =
         previous === undefined
-          ? (column: string) => !table.key.includes(column)
-          : (column: string) =>
-              table.key.includes(column) ||
-              JSON.stringify(row[table.columns.indexOf(column)]) !==
-                JSON.stringify(previous[old.columns.indexOf(column)]);
+          ? (column: string) => !keyColumns.has(column)
+          : (column: string, index: number) =>
+              keyColumns.has(column) ||
+              JSON.stringify(row[index]) !==
+                JSON.stringify(previous[oldColumns.get(column) ?? -1]);
       push("row_present", rowWhere(table, row, includeColumn), previous);
     }
     for (const [id, row] of oldRows.keyed)
