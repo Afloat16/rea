@@ -45,7 +45,9 @@ const rowWhere = (
   Object.fromEntries(
     table.columns.flatMap((column, index) => {
       const value = row[index] ?? null;
-      return keep(column, index) && !isTimestamp(value) ? [[column, value]] : [];
+      return keep(column, index) && !isTimestamp(value)
+        ? [[column, value]]
+        : [];
     }),
   );
 
