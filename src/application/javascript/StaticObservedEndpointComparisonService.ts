@@ -57,6 +57,10 @@ const readSources = (
     lookup,
     {
       ...options,
+      completeProducers: [
+        "analyze_javascript_application",
+        "inspect_web_network_capture",
+      ],
       readEvidence: (value) => {
         const admitted = accumulator.admitInlineEvidence(value);
         return admitted.ok ? readImmutableEvidence(value) : admitted;
