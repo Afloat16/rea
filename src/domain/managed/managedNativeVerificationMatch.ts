@@ -19,10 +19,15 @@ import type {
 
 type PinvokeImport = ManagedNativeBoundaryInspection["pinvoke_imports"][number];
 
-export const collectNativeSymbols = (
+export const collectNativeMatches = (
   observations: readonly ManagedNativeObservationFacts[],
+  imports: readonly PinvokeImport[],
 ): {
-  readonly symbols: readonly NativeSymbol[];
+  readonly symbolCount: number;
+  readonly candidatesByImport: ReadonlyMap<
+    PinvokeImport,
+    readonly NativeSymbol[]
+  >;
   readonly accepted: number;
   readonly unsupported: number;
   readonly partialExports: boolean;
@@ -32,22 +37,36 @@ export const collectNativeSymbols = (
     ManagedNativePlatform
   >;
 } => {
-  const symbols: NativeSymbol[] = [];
   const modulePlatformsByEvidenceId = new Map<string, ManagedNativePlatform>();
+  for (const observation of observations)
+    modulePlatformsByEvidenceId.set(
+      observation.evidence.evidence_id,
+      observation.platform,
+    );
+  const { candidatesByImport, importsByName } = indexPinvokeImports(
+    imports,
+    new Set(modulePlatformsByEvidenceId.values()),
+  );
+  let symbolCount = 0;
   let accepted = 0;
   let unsupported = 0;
   let partialExports = false;
   const exportLimitations: string[] = [];
   for (const observation of observations) {
-    modulePlatformsByEvidenceId.set(
-      observation.evidence.evidence_id,
-      observation.platform,
-    );
     if (!observation.supported) {
       unsupported += 1;
     } else {
       accepted += 1;
-      for (const symbol of observation.symbols) symbols.push(symbol);
+      symbolCount += observation.symbols.length;
+      for (const symbol of observation.symbols) {
+        const name = lookupSymbolName(symbol);
+        if (name === null) continue;
+        const platform =
+          modulePlatformsByEvidenceId.get(symbol.evidence_id) ?? null;
+        const matches = importsByName.get(platform)?.get(name);
+        if (matches !== undefined)
+          for (const candidates of matches) candidates.push(symbol);
+      }
       if (observation.exportCoverage !== undefined) {
         if (!observation.exportCoverage.exhaustive) partialExports = true;
         for (const limitation of observation.exportCoverage.limitations)
@@ -58,7 +77,8 @@ export const collectNativeSymbols = (
     }
   }
   return {
-    symbols,
+    symbolCount,
+    candidatesByImport,
     accepted,
     unsupported,
     partialExports,
@@ -72,9 +92,6 @@ const lookupSymbolName = (native: NativeSymbol): string | null =>
   native.source === "macho-export"
     ? machoRuntimeSymbolName(native.name)
     : native.name;
-
-const sameSymbolName = (expected: string, native: NativeSymbol): boolean =>
-  expected === lookupSymbolName(native);
 
 /** Both export inventories (Mach-O dlsym view, PE/ELF export tables) establish a verified name match. */
 const isExportInventory = (native: NativeSymbol): boolean =>
@@ -302,35 +319,37 @@ type PinvokeMatch<
   ? Pick<Verification, PinvokeMatchField>
   : never;
 
-const pinvokeCandidates = (
-  managed: PinvokeImport,
-  symbols: readonly NativeSymbol[],
-  modulePlatformsByEvidenceId: ReadonlyMap<string, ManagedNativePlatform>,
-): readonly NativeSymbol[] => {
-  const namesByPlatform = new Map<ManagedNativePlatform, readonly string[]>();
-  return symbols.filter((symbol) => {
-    const platform =
-      modulePlatformsByEvidenceId.get(symbol.evidence_id) ?? null;
-    let names = namesByPlatform.get(platform);
-    if (names === undefined) {
-      names = candidateNames(managed, platform);
-      namesByPlatform.set(platform, names);
+/** Index declared names, then append observed candidates in source order. */
+const indexPinvokeImports = (
+  imports: readonly PinvokeImport[],
+  platforms: ReadonlySet<ManagedNativePlatform>,
+) => {
+  const candidatesByImport = new Map<PinvokeImport, NativeSymbol[]>();
+  const importsByName = new Map<
+    ManagedNativePlatform,
+    Map<string, NativeSymbol[][]>
+  >();
+  for (const platform of platforms) importsByName.set(platform, new Map());
+  for (const managed of imports) {
+    const candidates: NativeSymbol[] = [];
+    candidatesByImport.set(managed, candidates);
+    for (const [platform, names] of importsByName) {
+      for (const name of candidateNames(managed, platform)) {
+        const matches = names.get(name);
+        if (matches === undefined) names.set(name, [candidates]);
+        else matches.push(candidates);
+      }
     }
-    return names.some((name) => sameSymbolName(name, symbol));
-  });
+  }
+  return { candidatesByImport, importsByName };
 };
 
 const matchPinvoke = (
   managed: PinvokeImport,
-  symbols: readonly NativeSymbol[],
+  allCandidates: readonly NativeSymbol[],
   supportedNativeEvidence: number,
   modulePlatformsByEvidenceId: ReadonlyMap<string, ManagedNativePlatform>,
 ): PinvokeMatch => {
-  const allCandidates = pinvokeCandidates(
-    managed,
-    symbols,
-    modulePlatformsByEvidenceId,
-  );
   const [first, ...remaining] = allCandidates;
   if (first === undefined)
     return {
@@ -440,7 +459,10 @@ interface VerifyPinvokeContext {
   readonly item: PinvokeImport;
   readonly managedEvidenceId: string;
   readonly native: {
-    readonly symbols: readonly NativeSymbol[];
+    readonly candidatesByImport: ReadonlyMap<
+      PinvokeImport,
+      readonly NativeSymbol[]
+    >;
     readonly accepted: number;
     readonly modulePlatformsByEvidenceId: ReadonlyMap<
       string,
@@ -472,7 +494,7 @@ export const verifyPinvoke = ({
   };
   const selection = matchPinvoke(
     item,
-    native.symbols,
+    native.candidatesByImport.get(item) ?? [],
     native.accepted,
     native.modulePlatformsByEvidenceId,
   );
@@ -502,7 +524,7 @@ interface VerificationResultInput {
   readonly managedEvidence: Evidence;
   readonly managed: ManagedNativeBoundaryInspection;
   readonly native: {
-    readonly symbols: readonly NativeSymbol[];
+    readonly symbolCount: number;
     readonly accepted: number;
     readonly unsupported: number;
     readonly partialExports: boolean;
@@ -564,7 +586,7 @@ export const buildVerificationResult = ({
       total: nativeObservationCount,
       accepted: native.accepted,
       unsupported: native.unsupported,
-      symbols: native.symbols.length,
+      symbols: native.symbolCount,
     },
     summary: {
       ...counts,

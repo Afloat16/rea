@@ -159,6 +159,128 @@ const inputWithImportScope = (scope: string | null) => {
   };
 };
 
+it("keeps ordered alternatives independent for imports sharing native names", () => {
+  const input = exampleInput();
+  const original = input.managed_boundaries;
+  const managed = managedNativeBoundaryInspectionSchema.parse(
+    original.normalized_result,
+  );
+  const declaration = managed.pinvoke_imports[0]!;
+  const imports = [
+    { import_name: "open_native", char_set: "unicode" },
+    { import_name: "open_native", char_set: "ansi" },
+    { import_name: "open_native", import_scope_name: "otherhelper" },
+    { import_name: "open_nativeW", no_mangle: true },
+    { import_name: "missing", no_mangle: true },
+    { import_name: "open_native", char_set: "unicode" },
+  ] as const;
+  const managedEvidence = createEvidence(
+    unknownTarget("not-observed"),
+    original.provider,
+    {
+      operation: original.operation,
+      parameters: {},
+      result: {
+        ...managed,
+        summary: { ...managed.summary, pinvoke_import_count: imports.length },
+        pinvoke_imports: imports.map((item, index) => ({
+          ...declaration,
+          token: `0x${(0x1c000001 + index).toString(16)}`,
+          import_scope_name: "nativehelper",
+          no_mangle: false,
+          char_set: "not-specified",
+          call_convention: "cdecl",
+          ...item,
+        })),
+      },
+    },
+  );
+  const observations = [
+    nativeFunctionEvidence("/fixtures/wronghelper.dll", "pe", "open_nativeW"),
+    nativeFunctionEvidence(
+      "/fixtures/libnativehelper.so",
+      "elf",
+      "open_nativeW",
+    ),
+    nativeEvidenceWithExports(
+      ["_open_native", "_open_nativeW"],
+      "/fixtures/libnativehelper.dylib",
+    ),
+    nativeFunctionEvidence("/fixtures/nativehelper.dll", "pe"),
+    nativeFunctionEvidence("/fixtures/nativehelper.dll", "pe", "open_nativeA"),
+  ];
+  const execution = executeManagedNativeBoundaries({
+    managed_boundaries: managedEvidence,
+    native_observations: observations,
+  });
+  if (!execution.ok) throw execution.error;
+  const result = managedNativeVerificationResultSchema.parse(
+    execution.value.evidence.normalized_result,
+  );
+  expect(result.summary).toMatchObject({
+    verified: 4,
+    inferred: 0,
+    contradicted: 1,
+    unresolved: 1,
+  });
+  expect(result.native_observations.symbols).toBe(6);
+  expect(
+    result.pinvoke_imports.map((item) =>
+      item.candidates.map((candidate) => [
+        candidate.name,
+        candidate.evidence_id,
+      ]),
+    ),
+  ).toEqual(
+    (
+      [
+        [
+          ["open_nativeW", 0],
+          ["_open_native", 2],
+          ["open_native", 3],
+        ],
+        [
+          ["_open_native", 2],
+          ["open_native", 3],
+          ["open_nativeA", 4],
+        ],
+        [
+          ["_open_native", 2],
+          ["open_native", 3],
+          ["open_nativeA", 4],
+        ],
+        [
+          ["open_nativeW", 0],
+          ["open_nativeW", 1],
+          ["_open_nativeW", 2],
+        ],
+        [],
+        [
+          ["open_nativeW", 0],
+          ["_open_native", 2],
+          ["open_native", 3],
+        ],
+      ] as const
+    ).map((candidates) =>
+      candidates.map(([name, index]) => [
+        name,
+        observations[index]!.evidence_id,
+      ]),
+    ),
+  );
+  expect(
+    result.pinvoke_imports.map((item) => item.matched_native?.evidence_id),
+  ).toEqual(
+    [2, 2, 2, 1, undefined, 2].map((index) =>
+      index === undefined ? undefined : observations[index]!.evidence_id,
+    ),
+  );
+  expect(result.evidence_links).toEqual([
+    managedEvidence.evidence_id,
+    ...observations.map((observation) => observation.evidence_id),
+  ]);
+});
+
 it("separates CLR runtime-provided methods from unresolved file-backed native bodies", () => {
   const bytes = buildManagedPeFixture({ targetFramework: null });
   const pe = readManagedPeLayout(bytes);

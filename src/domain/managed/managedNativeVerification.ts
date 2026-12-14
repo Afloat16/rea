@@ -5,7 +5,7 @@ import {
 } from "./managedNativeVerificationSchemas.js";
 import {
   buildVerificationResult,
-  collectNativeSymbols,
+  collectNativeMatches,
   verifyPinvoke,
 } from "./managedNativeVerificationMatch.js";
 import type { ManagedNativeVerificationSource } from "./managedNativeVerificationSource.js";
@@ -15,7 +15,10 @@ export const verifyManagedNativeVerificationSource = (
   source: ManagedNativeVerificationSource,
 ): ManagedNativeVerificationResult => {
   const { managedEvidence, managed, nativeObservations } = source;
-  const native = collectNativeSymbols(nativeObservations);
+  const native = collectNativeMatches(
+    nativeObservations,
+    managed.pinvoke_imports,
+  );
   const pinvokeImports = managed.pinvoke_imports.map((item) =>
     verifyPinvoke({
       item,
