@@ -421,7 +421,19 @@ export const diffNamedMembers = (
     format: format === "zip" ? archiveFormat(after, before) : () => format,
   });
 
-const archiveFormat =
-  (after: JsonValue, before: JsonValue) =>
-  (pointer: string, older: boolean): string | undefined =>
-    zipEntryFormatAt(older ? before : after, pointer);
+/** Resolve each entry's format once per side, shared by all its nested paths. */
+const archiveFormat = (after: JsonValue, before: JsonValue) => {
+  const afterFormats = new Map<string, string | undefined>();
+  const beforeFormats = new Map<string, string | undefined>();
+  return (pointer: string, older: boolean): string | undefined => {
+    const [, first, entry] = pointer.split("/", 3);
+    if (first !== "entries" || entry === undefined) return undefined;
+    const formats = older ? beforeFormats : afterFormats;
+    if (!formats.has(entry))
+      formats.set(
+        entry,
+        zipEntryFormatAt(older ? before : after, `/entries/${entry}`),
+      );
+    return formats.get(entry);
+  };
+};

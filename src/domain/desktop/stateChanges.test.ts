@@ -585,6 +585,56 @@ describe("diffStateViews zip member pairing by identity", () => {
 });
 
 describe("diffStateViews zip archives", () => {
+  it("does not rescan the entry list for every nested object", () => {
+    const size = 20;
+    let nameReads = 0;
+    const archive = (label: string): JsonValue => ({
+      entries: Array.from(
+        { length: size },
+        (_, entry) =>
+          new Proxy(
+            {
+              name: `records/doc-${String(entry)}.json`,
+              format: "json",
+              view: {
+                items: Array.from({ length: 40 }, (_, item) => ({
+                  name: `item_${String(item)}`,
+                  metadata: { label: item === 0 ? label : "kept" },
+                })),
+              },
+              view_error: null,
+            },
+            {
+              get: (target, key, receiver) => {
+                if (key === "name") nameReads += 1;
+                return Reflect.get(target, key, receiver) as unknown;
+              },
+            },
+          ),
+      ),
+      entry_count: size,
+      truncated: false,
+    });
+
+    expect(diffStateViews("zip", archive("old"), archive("new"))).toEqual({
+      kind: "values",
+      added: [],
+      removed: [],
+      changed: Array.from(
+        { length: size },
+        (_, entry) =>
+          `/entries/[name=records~1doc-${String(entry)}.json]/view/items/[name=item_0]/metadata/label`,
+      ),
+      added_count: 0,
+      removed_count: 0,
+      changed_count: size,
+      complete: true,
+    });
+    // Selecting each entry may scan its peers, but its nested objects must
+    // not multiply those scans by the number of values inside the member.
+    expect(nameReads).toBeLessThan(20 * size * size);
+  });
+
   it("matches zip entries and XML elements by name, so an inserted one shifts nothing", () => {
     const element = (name: string, attributes: Record<string, string>) => ({
       name,
