@@ -540,7 +540,12 @@ references correspond to captured request groups. Supply `application` from
 `analyze_javascript_application` and `capture` from `inspect_web_network_capture`
 with HAR format. Both accept inline Evidence or exact retained references.
 For normal MCP investigations, request producer summaries, then pass their
-`parent_evidence_id` values; large inline graphs can exceed transport admission.
+`parent_evidence_id` values. A summary receipt's own Evidence ID or inline
+record is also accepted for either input: REA resolves its complete parent
+from the same session before comparing, and cites the complete sources.
+If a parent is missing, the refusal identifies it and the affected input;
+import its Evidence bundle or re-run its producer before retrying.
+Large inline graphs can exceed transport admission.
 Existing Evidence bundles can instead be loaded with `import_evidence_bundle`.
 
 ```json

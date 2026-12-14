@@ -1,4 +1,7 @@
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
+import { readFile, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { afterAll, expect, it } from "vitest";
@@ -17,6 +20,12 @@ import { JAVASCRIPT_RUNTIME_RECONCILIATION_EXAMPLE } from "../../../src/contract
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
 import { retainedEvidenceReferenceSchema } from "../../../src/domain/evidenceReference.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { createTestTempFile } from "../../fixtures/temporaryDirectory.js";
+import { callOk } from "../../support/mcp/toolResult.js";
+import { webNetworkCaptureSummaryViewResultSchema } from "../../../src/domain/analysisView/summarySchemas/webNetworkCaptureSummarySchema.js";
+import { WebNetworkCaptureService } from "../../../src/application/WebNetworkCaptureService.js";
+import { HistoricalCaptureDecoder } from "../../../src/browser/history/HistoricalCaptureDecoder.js";
+import { HAR_CAPTURE_PROVIDER_IDENTITY } from "../../../src/browser/history/CaptureProviderIdentities.js";
 
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
@@ -28,7 +37,7 @@ const application = JAVASCRIPT_FEATURE_TRACE_EXAMPLE.application;
 const pair = JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE;
 const exportPair = JAVASCRIPT_EXPORT_SHAPE_COMPARISON_EXAMPLE;
 
-async function connect() {
+async function connect(webNetworkCapture?: WebNetworkCaptureService) {
   const session = createTestBinarySession(() => {
     throw new Error("references must not launch a provider");
   });
@@ -37,11 +46,78 @@ async function connect() {
     clientIdentity: { name: "retained-evidence-test", version: "1" },
     schemaValidator: schemaValidation,
     serverOptions: {
+      ...(webNetworkCapture === undefined ? {} : { webNetworkCapture }),
       environment: { ...process.env, REA_MCP_INPUT_SCHEMA_PROFILE: "compact" },
     },
   });
   return { client, session };
 }
+
+// Exercise the real private decoder protocol without requiring a compiled worker.
+const harService = () =>
+  new WebNetworkCaptureService(
+    new HistoricalCaptureDecoder(
+      [
+        {
+          format: "har",
+          identity: HAR_CAPTURE_PROVIDER_IDENTITY,
+          async command(requestPath) {
+            return {
+              command: process.execPath,
+              arguments: [
+                "--import",
+                pathToFileURL(createRequire(import.meta.url).resolve("tsx"))
+                  .href,
+                fileURLToPath(
+                  new URL(
+                    "../../../src/browser/history/NodeCaptureProcess.ts",
+                    import.meta.url,
+                  ),
+                ),
+                requestPath,
+                "har",
+              ],
+            };
+          },
+        },
+      ],
+      process.env,
+    ),
+  );
+
+const readHarSummary = async (
+  client: Awaited<ReturnType<typeof connect>>["client"],
+) => {
+  const path = await createTestTempFile(
+    "rea-endpoint-summary-",
+    "capture.har",
+    await readFile(
+      new URL(
+        "../../fixtures/javascript-endpoint-capture/recording.har.txt",
+        import.meta.url,
+      ),
+    ),
+  );
+  const inspected = await callOk(client, "inspect_web_network_capture", {
+    capture_path: path,
+    format: "har",
+    detail: "summary",
+  });
+  const summary = parseEvidence(inspected.structuredContent);
+  const view = webNetworkCaptureSummaryViewResultSchema.parse(
+    summary.normalized_result,
+  );
+  expect(view.summary).toMatchObject({
+    total_records: 5,
+    retained_records: 5,
+    artifact: {
+      sha256:
+        "f0e7d2c869c811d4272a7b2916c6531c8c6cc7938336a35575e2a6b7b6346714",
+    },
+  });
+  await rm(path);
+  return { summary, parentId: view.parent_evidence_id };
+};
 
 it("advertises semantic discovery paging and validates the returned Evidence", async () => {
   const { client } = await connect();
@@ -242,6 +318,86 @@ it("runs the same application workflows with inline Evidence, retained records, 
       );
     }
   }
+});
+
+it("compares retained HAR summaries using the complete captured source facts", async () => {
+  const { client, session } = await connect(harService());
+  const { summary, parentId } = await readHarSummary(client);
+  const capture = parseEvidence(session.evidenceById(parentId));
+  const input = {
+    ...STATIC_OBSERVED_ENDPOINT_COMPARISON_EXAMPLE,
+    capture,
+    detail: "complete",
+  };
+  const complete = await callOk(
+    client,
+    "compare_static_and_observed_endpoints",
+    input,
+  );
+  expect(complete.structuredContent).toMatchObject({
+    parameters: { capture_evidence_id: parentId },
+    normalized_result: {
+      capture: { evidence_id: parentId },
+      summary: { observed_groups: 5 },
+      source_coverage: {
+        observed_records_examined: 5,
+        observed_records_total: 5,
+      },
+      evidence_links: expect.arrayContaining([parentId]),
+    },
+  });
+  for (const selected of [summary, retained(summary.evidence_id)]) {
+    const compared = await callOk(
+      client,
+      "compare_static_and_observed_endpoints",
+      { ...input, capture: selected },
+    );
+    expect(compared.structuredContent).toEqual(complete.structuredContent);
+    expect(session.evidenceById(parentId)).toEqual(capture);
+  }
+});
+
+it("names a missing complete HAR parent when comparing a retained capture summary", async () => {
+  const first = await connect(harService());
+  const { summary, parentId } = await readHarSummary(first.client);
+  const second = await connect();
+  expect(second.session.recordEvidence(summary).ok).toBe(true);
+  const input = {
+    ...STATIC_OBSERVED_ENDPOINT_COMPARISON_EXAMPLE,
+    capture: retained(summary.evidence_id),
+    detail: "complete",
+  };
+  const response = await second.client.callTool({
+    name: "compare_static_and_observed_endpoints",
+    arguments: input,
+  });
+  expect(parseMcpToolError(response)).toMatchObject({
+    error: {
+      code: "invalid_request",
+      retry_class: "change_first",
+      details: {
+        evidence_id: parentId,
+        reason: "missing",
+        diagnostics: { input_path: ["capture"] },
+      },
+    },
+  });
+  expect(
+    second.session.importEvidenceBundle(first.session.exportEvidenceBundle())
+      .ok,
+  ).toBe(true);
+  const recovered = await callOk(
+    second.client,
+    "compare_static_and_observed_endpoints",
+    input,
+  );
+  expect(recovered.structuredContent).toMatchObject({
+    parameters: { capture_evidence_id: parentId },
+    normalized_result: {
+      capture: { evidence_id: parentId },
+      summary: { observed_groups: 5 },
+    },
+  });
 });
 
 it("preserves capture admission for a retained application summary", async () => {

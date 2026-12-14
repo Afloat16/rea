@@ -58,7 +58,10 @@ const readSources = (
     lookup,
     {
       ...options,
-      completeProducers: applicationGraphSummaryProducers,
+      completeProducers: (path) =>
+        path.length === 1 && path[0] === "capture"
+          ? ["inspect_web_network_capture"]
+          : applicationGraphSummaryProducers(path),
       readEvidence: (value) => {
         const admitted = accumulator.admitInlineEvidence(value);
         return admitted.ok ? readImmutableEvidence(value) : admitted;
