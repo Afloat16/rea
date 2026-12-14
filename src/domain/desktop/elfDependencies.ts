@@ -283,7 +283,9 @@ const dynamicStrings = async (
 
 const directories = (paths: readonly string[]): readonly string[] => [
   ...new Set(
-    paths.flatMap((path) => path.split(":")).filter((path) => path.length > 0),
+    // ld.so ignores a wholly empty declaration, but an empty component of
+    // a nonempty search list names the process's working directory.
+    paths.flatMap((path) => (path.length === 0 ? [] : path.split(":"))),
   ),
 ];
 

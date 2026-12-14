@@ -1,6 +1,6 @@
 import { posix } from "node:path";
 
-import type { Result } from "../result.js";
+import { err, ok, type Result } from "../result.js";
 import { compositeKey } from "../unicodeCodePointOrder.js";
 import { fromUbuntuNobleArchive } from "./appExportInstall.js";
 import { isWithinAny } from "./desktopStateDiff.js";
@@ -75,60 +75,86 @@ const ORIGIN_TOKEN = /\$(?:ORIGIN(?![A-Za-z0-9_])|\{ORIGIN\})/gu;
 const expandOrigin = (owner: string, declaration: string): string =>
   declaration.replace(ORIGIN_TOKEN, () => posix.dirname(owner));
 
-/** Absolute directories with `$ORIGIN` expanded to the owner's folder; relative and other dynamic-token paths are left out. */
+type SearchDirectory = Result<string, LibraryClosure["unreadable"][number]>;
+type LibraryCandidate = Result<
+  { readonly path: string; readonly unprobed: boolean },
+  LibraryClosure["unreadable"][number]
+>;
+
+/** Preserve unestablished search positions alongside expanded absolute directories. */
 const expanded = (
   owner: string,
   directories: readonly string[],
-): readonly string[] =>
-  directories
+): readonly SearchDirectory[] =>
+  directories.map((declaration): SearchDirectory => {
     // Check tokens before expansion: dollars in the owner's directory are data.
-    .filter((path) => !path.replace(ORIGIN_TOKEN, "").includes("$"))
-    .map((path) => expandOrigin(owner, path))
-    .filter((path) => path.startsWith("/"));
+    const dynamic = declaration.replace(ORIGIN_TOKEN, "").includes("$");
+    const path = expandOrigin(owner, declaration);
+    return dynamic || !path.startsWith("/")
+      ? err({
+          path: owner,
+          reason: `search directory ${JSON.stringify(declaration)} ${dynamic ? "contains an unsupported dynamic token or dollar expression" : "depends on the working directory"}`,
+        })
+      : ok(path);
+  });
 
 /**
  * Where ld.so looks for an object's needed libraries before its cache: an
  * object without RUNPATH uses the RPATH of itself and of each object up its
  * loader chain to the executable, and then its RUNPATH.
  */
-const searchDirectories = (object: LoadedObject): readonly string[] => {
-  const rpaths: string[] = [];
+const searchDirectories = (
+  object: LoadedObject,
+): readonly SearchDirectory[] => {
+  const rpaths: SearchDirectory[] = [];
   if (object.dependencies.runpath === undefined)
     for (let at: LoadedObject | undefined = object; at; at = at.loader)
       rpaths.push(...expanded(at.path, at.dependencies.rpath));
-  return [
-    ...new Set([
-      ...rpaths,
-      ...expanded(object.path, object.dependencies.runpath ?? []),
-    ]),
+  const directories = [
+    ...rpaths,
+    ...expanded(object.path, object.dependencies.runpath ?? []),
   ];
+  const seen = new Set<string>();
+  return directories.filter((directory) => {
+    if (!directory.ok) return true;
+    if (seen.has(directory.value)) return false;
+    seen.add(directory.value);
+    return true;
+  });
 };
 
 /** Preserve filesystem lookup spelling until the host resolves its target. */
 async function* libraryCandidates(
   request: string,
-  directories: readonly string[],
+  directories: readonly SearchDirectory[],
   machine: number,
   cache: readonly LinkerCacheEntry[],
   host: LibraryWalkHost,
-): AsyncGenerator<{ path: string; unprobed: boolean }> {
+): AsyncGenerator<LibraryCandidate> {
   if (request.startsWith("/")) {
-    yield { path: request, unprobed: false };
+    yield ok({ path: request, unprobed: false });
     return;
   }
   const unprobed: string[] = [];
   if (!request.includes("/"))
     for (const directory of directories) {
-      const candidate = `${directory}/${request}`;
+      if (!directory.ok) {
+        yield err({
+          path: directory.error.path,
+          reason: `DT_NEEDED ${JSON.stringify(request)}: ${directory.error.reason}`,
+        });
+        return;
+      }
+      const candidate = `${directory.value}/${request}`;
       const probe = await host.isFile(candidate);
       if (probe.kind === "file") {
-        if (probe.isFile) yield { path: candidate, unprobed: false };
+        if (probe.isFile) yield ok({ path: candidate, unprobed: false });
       } else if (probe.unreachable) unprobed.push(candidate);
-      else yield { path: candidate, unprobed: false };
+      else yield ok({ path: candidate, unprobed: false });
     }
   for (const path of cachedPaths(cache, request, machine))
-    yield { path, unprobed: false };
-  for (const path of unprobed) yield { path, unprobed: true };
+    yield ok({ path, unprobed: false });
+  for (const path of unprobed) yield ok({ path, unprobed: true });
 }
 
 /** One required intermediate link: filesystem identity and ownership-query spelling. */
@@ -236,10 +262,13 @@ export const libraryClosure = async (
       // DT_NEEDED tokens belong to the declaring object, before request identity
       // is shared across the closure. Identical source spellings can name two files.
       const expandedRequest = expandOrigin(object.path, soname);
-      const unsupported =
+      const unsupportedToken =
         HOST_LOADER_TOKEN.test(soname) ||
         (expandedRequest !== soname &&
           soname.replace(ORIGIN_TOKEN, "").includes("$"));
+      const relativeRequest =
+        expandedRequest.includes("/") && !expandedRequest.startsWith("/");
+      const unsupported = unsupportedToken || relativeRequest;
       const direct = !unsupported && expandedRequest.startsWith("/");
       let directPath = direct
         ? resolvedLookups.get(expandedRequest)
@@ -272,7 +301,7 @@ export const libraryClosure = async (
       if (unsupported) {
         closure.unreadable.push({
           path: object.path,
-          reason: `DT_NEEDED ${JSON.stringify(soname)} contains an unsupported dynamic token or dollar expression`,
+          reason: `DT_NEEDED ${JSON.stringify(soname)} ${unsupportedToken ? "contains an unsupported dynamic token or dollar expression" : "depends on the working directory"}`,
         });
         continue;
       }
@@ -292,16 +321,19 @@ export const libraryClosure = async (
       let unresolved = false;
       // Denied search directories remain behind reachable candidates.
       let unprobed: LibraryClosure["unreadable"][number] | undefined;
-      for await (const {
-        path: candidate,
-        unprobed: couldNotProbe,
-      } of libraryCandidates(
+      for await (const lookup of libraryCandidates(
         request,
         directories,
         object.dependencies.machine,
         cache,
         host,
       )) {
+        if (!lookup.ok) {
+          closure.unreadable.push(lookup.error);
+          unresolved = true;
+          break;
+        }
+        const { path: candidate, unprobed: couldNotProbe } = lookup.value;
         const resolved = request.startsWith("/")
           ? directPath
           : await host.resolvePath(candidate);

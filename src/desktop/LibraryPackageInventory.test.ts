@@ -35,6 +35,35 @@ const inspectWithOwners = async (
   return { queried, result };
 };
 
+it.skipIf(process.platform === "win32")(
+  "does not infer a library owner past an unresolved search directory",
+  async () => {
+    const root = await createTestTempDirectory(
+      "rea-library-unresolved-search-",
+    );
+    const bin = join(root, "bin"),
+      lib = join(root, "lib");
+    await Promise.all([mkdir(bin), mkdir(lib)]);
+    const executable = join(bin, "app");
+    const candidate = join(lib, "libcore.so");
+    await Promise.all([
+      writeFile(
+        executable,
+        elfImage({ needed: ["libcore.so"], runpath: `relative:${lib}` }),
+      ),
+      writeFile(candidate, elfImage({})),
+    ]);
+    const { result, queried } = await inspectWithOwners(
+      executable,
+      () => "fallback-owner",
+    );
+    expect(result.library_packages).toEqual([]);
+    expect(result.missing_libraries).toEqual([]);
+    expect(result.library_packages_reason).toContain('"relative"');
+    expect(queried).toEqual([]);
+  },
+);
+
 it("reports why the selected executable could not supply library dependencies", async () => {
   const root = await createTestTempDirectory("rea-library-table-framing-");
   const executable = join(root, "app");

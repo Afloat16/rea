@@ -458,6 +458,92 @@ describe("libraryClosure unresolved candidates", () => {
   });
 });
 
+describe("libraryClosure unresolved search paths", () => {
+  it.each(["relative", "$ORIGIN/$LIB", "$ORIGIN/${PLATFORM}", ""])(
+    "keeps an unresolved search directory %j ahead of later directories and cache entries",
+    async (directory) => {
+      const closure = await libraryClosure(
+        app(elf(["libcore.so"], [], ["/first", directory, "/later"])),
+        [
+          {
+            soname: "libcore.so",
+            flags: ["AArch64"],
+            path: "/cache/libcore.so",
+          },
+        ],
+        host({ "/later/libcore.so": elf([]), "/cache/libcore.so": elf([]) }),
+        10,
+      );
+      expect(closure.libraries).toEqual([]);
+      expect(closure.missing).toEqual([]);
+      expect(closure.unreadable).toEqual([
+        {
+          path: "/opt/app/bin/app",
+          reason: expect.stringContaining(JSON.stringify(directory)),
+        },
+      ]);
+    },
+  );
+
+  it("keeps a library selected before an unresolved search directory", async () => {
+    const closure = await libraryClosure(
+      app(elf(["libcore.so"], [], ["/first", "relative"])),
+      [],
+      host({ "/first/libcore.so": elf([]) }),
+      10,
+    );
+    expect(closure.libraries).toEqual([
+      expectedLibrary("libcore.so", "/first/libcore.so"),
+    ]);
+    expect(closure.unreadable).toEqual([]);
+  });
+
+  it("preserves unresolved inherited RPATH entries and already established libraries", async () => {
+    const closure = await libraryClosure(
+      app(elf(["libcore.so"], ["/first", "relative"])),
+      [
+        {
+          soname: "libhelper.so",
+          flags: ["AArch64"],
+          path: "/cache/libhelper.so",
+        },
+      ],
+      host({
+        "/first/libcore.so": elf(["libhelper.so"]),
+        "/cache/libhelper.so": elf([]),
+      }),
+      10,
+    );
+    expect(closure.libraries).toEqual([
+      expectedLibrary("libcore.so", "/first/libcore.so"),
+    ]);
+    expect(closure.missing).toEqual([]);
+    expect(closure.unreadable).toMatchObject([
+      {
+        path: "/opt/app/bin/app",
+        reason: expect.stringContaining('"relative"'),
+      },
+    ]);
+  });
+
+  it.each(["relative/libcore.so", "./libcore.so"])(
+    "keeps a working-directory-dependent DT_NEEDED name %s unresolved",
+    async (soname) => {
+      const closure = await libraryClosure(
+        app(elf([soname])),
+        [],
+        host({}),
+        10,
+      );
+      expect(closure.libraries).toEqual([]);
+      expect(closure.missing).toEqual([]);
+      expect(closure.unreadable).toMatchObject([
+        { path: "/opt/app/bin/app", reason: expect.stringContaining(soname) },
+      ]);
+    },
+  );
+});
+
 describe("libraryClosure search paths", () => {
   it("expands ORIGIN literally while leaving unsupported source tokens unresolved", async () => {
     const closure = await libraryClosure(
@@ -480,8 +566,13 @@ describe("libraryClosure search paths", () => {
       libraries: [
         expectedLibrary("liborigin.so", "/opt/$build-$&/lib/liborigin.so"),
       ],
-      missing: ["libunsupported.so"],
-      unreadable: [],
+      missing: [],
+      unreadable: [
+        {
+          path: "/opt/$build-$&/bin/app",
+          reason: expect.stringContaining('"$ORIGIN/$LIB"'),
+        },
+      ],
       requiredAliases: [],
       truncated: false,
     });

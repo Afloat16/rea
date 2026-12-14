@@ -50,6 +50,19 @@ describe("readElfDependencies", () => {
     });
   });
 
+  it.each(["rpath", "runpath"] as const)(
+    "keeps current-directory components in %s but ignores a wholly empty declaration",
+    async (tag) => {
+      expect(
+        await dependencies(elfImage({ [tag]: ":/opt/lib::" })),
+      ).toMatchObject({ ok: true, value: { [tag]: ["", "/opt/lib"] } });
+      expect(await dependencies(elfImage({ [tag]: "" }))).toMatchObject({
+        ok: true,
+        value: { [tag]: [] },
+      });
+    },
+  );
+
   it.each([
     ["DT_STRTAB", 5, 4],
     ["DT_STRSZ", 10, 5],
