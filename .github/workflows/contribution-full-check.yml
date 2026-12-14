@@ -1,5 +1,5 @@
 name: Contribution full check
-run-name: Verify contribution source ${{ inputs.source_ref || 'managed-reconstruction-token-index' }}
+run-name: Verify contribution source ${{ inputs.source_ref || 'managed-native-export-summary' }}
 
 on:
   push:
@@ -10,12 +10,12 @@ on:
       source_ref:
         description: Exact commit or owned contribution branch to verify
         required: true
-        default: 05ad5f1c8e29da30947eb99eda0a0852b4f1592a
+        default: cfe16b5b4eafca219c83f85870087979c1e6fae8
         type: string
       expected_tree:
         description: Frozen source tree identity
         required: true
-        default: 5f140587bd25ceff4d6fd96990a3a3fc96380ec7
+        default: b5cd9486168856fca7a55ec150cab1b199948fb4
         type: string
 
 permissions:
@@ -38,12 +38,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Afloat16/rea
-          ref: ${{ inputs.source_ref || '05ad5f1c8e29da30947eb99eda0a0852b4f1592a' }}
+          ref: ${{ inputs.source_ref || 'cfe16b5b4eafca219c83f85870087979c1e6fae8' }}
           persist-credentials: false
           fetch-depth: 1
       - name: Require the reviewed source tree
         env:
-          EXPECTED_TREE: ${{ inputs.expected_tree || '5f140587bd25ceff4d6fd96990a3a3fc96380ec7' }}
+          EXPECTED_TREE: ${{ inputs.expected_tree || 'b5cd9486168856fca7a55ec150cab1b199948fb4' }}
         shell: bash
         run: |
           set -euo pipefail
